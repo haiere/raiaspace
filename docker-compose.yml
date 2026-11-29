@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   searxng:
     image: searxng/searxng:latest
@@ -40,7 +38,7 @@ services:
     expose:
       - "3000"
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/health"]
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -54,6 +52,7 @@ services:
       - ./index.html:/usr/share/nginx/html/index.html:ro
       - ./style.css:/usr/share/nginx/html/style.css:ro
       - ./script.js:/usr/share/nginx/html/script.js:ro
+      - ./i18n.js:/usr/share/nginx/html/i18n.js:ro
     networks:
       - raiaspace-net
     expose:
@@ -74,11 +73,10 @@ services:
       - DOMAIN_FRONTEND=${DOMAIN_FRONTEND:?Set DOMAIN_FRONTEND in .env}
       - LETSENCRYPT_EMAIL=${LETSENCRYPT_EMAIL:?Set LETSENCRYPT_EMAIL in .env}
     depends_on:
-      searxng:
-        condition: service_healthy
       backend:
         condition: service_healthy
-      - frontend
+      frontend:
+        condition: service_started
     networks:
       - raiaspace-net
 

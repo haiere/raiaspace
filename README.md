@@ -1,213 +1,202 @@
-<div align="center">
-
 # RaiaSpace
 
-<a href="https://github.com/Haiere/raiaspace">
-  <img src="https://readme-typing-svg.demolab.com?font=Inter&weight=600&size=20&pause=1000&color=3B82F6&center=true&vCenter=true&width=600&lines=A+privacy-first+search+frontend;Powered+by+your+own+SearXNG+instance;No+build+step,+no+database,+no+tracking" alt="Typing SVG" />
-</a>
+RaiaSpace is a private search page. It is a static frontend built with plain HTML, CSS, and JavaScript, paired with a small Node.js and Express backend that forwards queries to your own SearXNG instance.
 
-<br />
+![Version](https://img.shields.io/badge/Version-0.1.6-blue?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
+![PRs Welcome](https://img.shields.io/badge/PRs-Welcome-brightgreen?style=flat-square)
 
-<img src="https://img.shields.io/badge/Version-0.1.5-blue?style=flat-square" alt="Version 0.1.5" />
-<img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" />
-<img src="https://img.shields.io/badge/PRs-Welcome-brightgreen?style=flat-square" alt="PRs Welcome" />
+![HTML5](https://img.shields.io/badge/HTML5-E34F26?style=flat-square&logo=html5&logoColor=white)
+![CSS3](https://img.shields.io/badge/CSS3-1572B6?style=flat-square&logo=css3&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-Vanilla-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
+![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![Express](https://img.shields.io/badge/Express-000000?style=flat-square&logo=express&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)
+![SearXNG](https://img.shields.io/badge/SearXNG-3050C4?style=flat-square&logo=searxng&logoColor=white)
 
-<br />
+## Overview
 
-<img src="https://img.shields.io/badge/HTML5-E34F26?style=flat-square&logo=html5&logoColor=white" alt="HTML5" />
-<img src="https://img.shields.io/badge/CSS3-1572B6?style=flat-square&logo=css3&logoColor=white" alt="CSS3" />
-<img src="https://img.shields.io/badge/JavaScript-Vanilla-F7DF1E?style=flat-square&logo=javascript&logoColor=black" alt="Vanilla JavaScript" />
-<img src="https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js" />
-<img src="https://img.shields.io/badge/Express-000000?style=flat-square&logo=express&logoColor=white" alt="Express" />
-<img src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
-<img src="https://img.shields.io/badge/SearXNG-3050C4?style=flat-square&logo=searxng&logoColor=white" alt="SearXNG" />
-
-</div>
-
----
-
-**RaiaSpace** is a static, client-side search frontend built with plain HTML, CSS, and JavaScript, paired with a small Node.js / Express backend.
-
-<div align="center">
-
-| **What it is** | **Search flow** |
-| :--- | :--- |
-| - No build step<br>- No database<br>- No framework dependency<br>- Tiny Node.js / Express backend<br>- Forwards queries to your own SearXNG<br>- Returns normalized JSON for reliable display | `Browser -> RaiaSpace Backend -> SearXNG -> Upstream Search Engines`<br><br>If any part of that chain fails, RaiaSpace shows a clear error instead of fake or placeholder results. |
-
-</div>
-
-### Why a backend?
-
-RaiaSpace used to talk to SearXNG directly from the browser, but that approach is fragile:
-
-| Problem | Explanation |
-|---|---|
-| **JSON disabled by default** | SearXNG does not expose its JSON output unless explicitly enabled. |
-| **CORS issues** | Browser-to-SearXNG requests can be blocked by cross-origin policy. |
-| **Mixed-content blocking** | HTTPS pages cannot call HTTP endpoints. |
-
-> [!NOTE]
-> The backend solves all of that by calling SearXNG server-side, normalizing the response, and keeping the frontend simple.
-
-### Local Data
-
-When enabled, RaiaSpace stores the following data locally in your browser:
-
-- Search history
-- Bookmarks
-- Theme preference
-- Accessibility preferences
-- Search filters
-- Backend API base URL
-
-This data stays on your device and is not sent to any RaiaSpace-operated server.
-
----
-
-## Architecture
+RaiaSpace sends each search through a backend that you run. The backend asks your SearXNG instance for JSON results, normalizes them, and returns a stable response to the page. If any part of the chain fails, RaiaSpace shows a clear error. It never shows placeholder or demo results.
 
 ```text
-+-----------------------+       GET /api/search?q=...       +-----------------------+
-|     Browser (SPA)     | --------------------------------> |  RaiaSpace Backend    |
-|     index.html        |                                   |  backend/server.js    |
-|     style.css         | <-------------------------------- |  Node.js / Express    |
-|     script.js         |          Normalized JSON          +-----------------------+
-+-----------------------+                                               |
-                                                                        | GET /search?format=json
-                                                                        v
-                                                                +-----------------------+
-                                                                |       SearXNG         |
-                                                                |     searxng:8080      |
-                                                                +-----------------------+
-                                                                        |
-                                                                        v
-                                                              Upstream search engines
+Browser -> RaiaSpace backend -> SearXNG (your instance) -> upstream search engines
 ```
 
-In the reference deployment, Caddy terminates TLS on ports 80 and 443, serves the static frontend, and forwards /api/* to the backend. All services run together in one docker-compose.yml.
+The browser never calls SearXNG directly. This avoids CORS and mixed-content problems, and keeps your SearXNG instance private.
 
-[!IMPORTANT]
-The Docker deployment requires a dedicated root domain or subdomain (e.g. search.example.com). Path-based hosting such as example.com/raiaspace is not supported by this Caddyfile setup.
+## Features
 
----
+- Search modes: Web, Raia AI, Images, Videos, News, Maps, Shopping, Academic, Social, and Files
+- Filters: time range, language, safe search, file type, site, excluded terms, and exact phrase
+- Voice input through the Web Speech API, where the browser supports it
+- Search history and bookmarks, stored only in your browser
+- Light, dark, and system themes, and a reduced-motion setting
+- Interface in English and Bahasa Indonesia, switchable in Settings
+- Keyboard shortcuts and a layout that works on mobile, tablet, and desktop
+- Docker Compose deployment with automatic HTTPS through Caddy
 
-Features
+Raia AI in RaiaSpace is a summary built from the search results on the page. It is not a live AI answer. RaiaSpace also links to Raia AI, a separate project, at https://hajir.is-a.dev/raia-ai.
 
-<table>
-<tr>
-<td width="50%" valign="top">
+Some features depend on your SearXNG configuration, enabled engines, browser support, and device permissions. Maps, Shopping, Social, and Files currently return general web results. The page shows a notice when this happens.
 
-Search
+## Local Data
 
-· Multi-mode search: Web, AI Answer, Images, Videos, News, Maps, Shopping, Academic, Social, and Files
-· Backend-proxied SearXNG, so there are no CORS or mixed-content issues
-· No fake results or demo mode
-· Text search
-· Voice input via the Web Speech API, where supported
-· Image input from upload or selection
-· File input for filename or topic-based search
-· Camera input on supported devices and browsers
+RaiaSpace stores the following in your browser's localStorage. Nothing is sent to a RaiaSpace-operated server.
 
-</td>
-<td width="50%" valign="top">
+- Theme, reduced-motion, suggestions, and save-history preferences
+- Interface language
+- Search history (up to 50 entries) and bookmarks
+- Backend API base URL (default `/api`)
 
-Filtering & Personalization
+Search filters are not saved between sessions.
 
-· Advanced filters: language, region, time range, safe search, file type, domain, and exclusions
-· Search history stored locally, up to 50 entries
-· Local bookmarks for result links
-· Light, dark, and system theme modes
-· Reduced-motion support
-· Keyboard shortcuts
-· Responsive layout for mobile, tablet, and desktop
-· Early failure detection through backend startup checks
-· Docker-ready deployment with automatic HTTPS
+## Getting Started
 
-</td>
-</tr>
-</table>
+### Prerequisites
 
-[!NOTE]
-Some features depend on browser support, SearXNG configuration, enabled engines, and device permissions.
+- Docker Engine 24 or newer and Docker Compose v2 for production
+- Node.js 20 or newer for running the backend directly
+- A SearXNG instance with JSON output enabled (see [SearXNG Configuration](#searxng-configuration))
 
----
+### Local Development
 
-Requirements
+1. Clone the repository and start SearXNG.
 
-<table>
-<tr>
-<td width="33%" valign="top">
+   ```bash
+   git clone https://github.com/Haiere/raiaspace.git
+   cd raiaspace
+   docker run -d --name searxng -p 8080:8080 \
+     -v "$PWD/searxng/settings.yml:/etc/searxng/settings.yml:ro" \
+     -e SEARXNG_BASE_URL=http://localhost:8080/ \
+     -e SEARXNG_SECRET="$(openssl rand -hex 32)" \
+     searxng/searxng:latest
+   ```
 
-Production
+2. Check that SearXNG returns JSON.
 
-· Docker Engine 24+ and Docker Compose v2
-· A public domain or subdomain pointing to your server
-· Ports 80 and 443 open to the internet
+   ```bash
+   curl -s 'http://localhost:8080/search?q=test&format=json' | head -c 200
+   ```
 
-</td>
-<td width="33%" valign="top">
+3. Start the backend.
 
-Development
+   ```bash
+   cd backend
+   npm install
+   SEARXNG_URL=http://localhost:8080 \
+   FRONTEND_ORIGIN=http://localhost:5500 \
+   PORT=3000 \
+   npm start
+   ```
 
-· Node.js 20+ for the backend
-· A reachable SearXNG instance
-· Any static file server for the frontend (e.g., python3 -m http.server or npx serve)
+4. Serve the frontend from the repository root.
 
-</td>
-<td width="33%" valign="top">
+   ```bash
+   python3 -m http.server 5500
+   ```
 
-SearXNG
+5. Open http://localhost:5500, go to Settings, set the backend API base URL to `http://localhost:3000`, select Test, and then run a search.
 
-· JSON output enabled in settings.yml
-· Reachable from the backend, ideally through the Docker network
+The frontend has no build step and no package dependencies.
 
-</td>
-</tr>
-</table>
+## Environment Variables
 
-[!NOTE]
-The frontend itself does not require a database, user account, build step, or package installation.
+### Backend
 
----
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `3000` | Port the backend listens on |
+| `SEARXNG_URL` | `http://searxng:8080` | Base URL of SearXNG. Trailing slashes are removed. |
+| `FRONTEND_ORIGIN` | empty | Allowed CORS origin. Leave it empty when the page and the backend share an origin, as in the Docker setup. |
+| `FETCH_TIMEOUT_MS` | `15000` | Timeout for SearXNG requests, from 1000 to 60000 milliseconds |
 
-Backend API
+### Docker Compose (`.env`)
 
-The backend exposes one search endpoint and one health endpoint.
+Copy `.env.example` to `.env` and fill in every value. Docker Compose stops with an error if a required value is missing.
 
-GET /api/search
+| Variable | Description |
+|---|---|
+| `SEARXNG_SECRET` | Secret key for SearXNG. Generate one with `openssl rand -hex 32`. |
+| `SEARXNG_BASE_URL` | Base URL SearXNG uses internally. The SearXNG port is not published. |
+| `RAIASPACE_FRONTEND_URL` | Public origin of the site, with `https://` and no trailing slash |
+| `DOMAIN_FRONTEND` | Bare domain or subdomain, with no scheme and no path |
+| `LETSENCRYPT_EMAIL` | Email address for Let's Encrypt certificates |
 
-Proxies a query to SearXNG and returns normalized results.
+Never commit `.env`. It is listed in `.gitignore`.
 
-Param Required Default Description
-q Yes - Search query
-mode No web web, ai, images, videos, news, academic, maps, shopping, social, files
-page No 1 Result page
-language No - Language code
-time_range No - day, week, month, year
-safesearch No - 0 off, 1 moderate, 2 strict
-categories No - Override SearXNG category
-filetype No - pdf, docx, txt, csv
-site No - Restrict results to one domain
-exclude No - Space-separated excluded terms
-exact No - Exact-phrase constraint
+## Deployment (Docker Compose and Caddy)
 
-The backend translates site, exclude, and exact into query operators (site:, -term, "phrase") before forwarding to SearXNG.
+The stack has four services: SearXNG, the backend, the frontend (nginx), and Caddy. Caddy terminates TLS on ports 80 and 443, serves the frontend, and forwards `/api/*` to the backend.
 
-<details>
-<summary><b>Success Response</b></summary>
+1. Point a dedicated domain or subdomain at your server, and open ports 80 and 443 in the firewall.
+
+2. Create `.env` as described above.
+
+3. Start the stack.
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   The backend waits for SearXNG to become healthy. Caddy waits for the backend and starts after the frontend.
+
+4. Check each layer.
+
+   ```bash
+   docker compose exec backend wget -qO- 'http://searxng:8080/search?q=test&format=json' | head -c 200
+   curl -s https://search.example.com/api/health
+   curl -s 'https://search.example.com/api/search?q=test&mode=web' | jq .ok
+   ```
+
+5. Open the site, run a search, and confirm in the browser's network panel that the request goes to `/api/search` and returns 200.
+
+To update:
+
+```bash
+git pull
+docker compose up -d --build
+docker compose restart searxng
+```
+
+The root domain or subdomain is required. Path-based hosting such as `example.com/raiaspace` is not supported by the included Caddyfile.
+
+## Backend API
+
+### `GET /api/search`
+
+Forwards a query to SearXNG and returns normalized results.
+
+| Parameter | Required | Description |
+|---|---|---|
+| `q` | Yes | Search query, up to 500 characters |
+| `mode` | No | `web` (default), `ai`, `images`, `videos`, `news`, `academic`, `maps`, `shopping`, `social`, `files` |
+| `page` | No | Result page, from 1 to 10 (default 1) |
+| `language` | No | Language code such as `en`, `id`, `es`, `ja`, or `all` |
+| `time_range` | No | `day`, `week`, `month`, or `year` |
+| `safesearch` | No | `0` off, `1` moderate, `2` strict |
+| `filetype` | No | File extension such as `pdf`, `docx`, `txt`, or `csv` |
+| `site` | No | Restrict results to one domain |
+| `exclude` | No | Space-separated terms to exclude, up to 10 |
+| `exact` | No | Exact phrase, added to the query |
+
+Modes `ai`, `maps`, `shopping`, `social`, and `files` return general web results, and the response sets `"fallback": true`.
+
+Success response:
 
 ```json
 {
   "ok": true,
+  "version": "0.1.6",
   "query": "example",
   "mode": "web",
   "page": 1,
+  "fallback": false,
   "number_of_results": 42,
   "results": [
     {
       "title": "Example result",
       "url": "https://example.org/article",
-      "snippet": "Short description ...",
+      "snippet": "Short description",
       "domain": "example.org",
       "engine": "google",
       "publishedDate": "",
@@ -218,48 +207,46 @@ The backend translates site, exclude, and exact into query operators (site:, -te
 }
 ```
 
-</details>
-
-<details>
-<summary><b>Error Response & Status Codes</b></summary>
+Error response:
 
 ```json
-{ "ok": false, "error": "Human-readable explanation." }
+{ "ok": false, "code": "timeout", "error": "The search took too long. Try again." }
 ```
 
-Code Meaning
-200 Success
-400 Missing or invalid q
-429 SearXNG rate-limited the request
-502 Backend could not reach SearXNG, or JSON is disabled
-504 Backend timed out waiting for SearXNG
+| Code | Status | Meaning |
+|---|---|---|
+| `bad_request` | 400 | Missing or invalid parameter |
+| `timeout` | 504 | SearXNG did not answer in time |
+| `rate_limited` | 429 | SearXNG rate-limited the request |
+| `unreachable` | 502 | The backend could not reach SearXNG |
+| `upstream_forbidden` | 502 | SearXNG rejected the request, often because JSON output is disabled |
+| `upstream_error` | 502 | SearXNG returned another HTTP error |
+| `invalid_response` | 502 | SearXNG returned a response that could not be read |
+| `not_found` | 404 | Unknown `/api` endpoint |
+| `internal_error` | 500 | Unexpected backend error |
 
-</details>
-
-GET /health
+### `GET /api/health`
 
 ```json
-{ "status": "ok" }
+{ "ok": true, "service": "raiaspace-backend", "version": "0.1.6" }
 ```
 
-Used by Docker health checks and the frontend connection test.
+Docker uses this endpoint for its health check. The Settings panel uses a search request for its connection test.
 
----
+## SearXNG Configuration
 
-SearXNG Configuration
-
-RaiaSpace uses SearXNG's JSON API. JSON output must be enabled in settings.yml (already done in searxng/settings.yml):
+RaiaSpace needs JSON output from SearXNG. The included `searxng/settings.yml` enables it:
 
 ```yaml
 use_default_settings: true
 
 general:
   instance_name: "RaiaSpace"
+  debug: false
 
 server:
   bind_address: "0.0.0.0"
   port: 8080
-  secret_key: "REPLACE_ME"
   limiter: false
   image_proxy: true
 
@@ -274,233 +261,16 @@ ui:
   default_locale: "en"
 ```
 
-Restart SearXNG after editing the file:
+The secret key comes from the `SEARXNG_SECRET` environment variable, so it is not stored in this file.
 
-```bash
-docker compose restart searxng
-```
+After changing the file, restart SearXNG with `docker compose restart searxng`. Public SearXNG instances often disable JSON output, so use a self-hosted instance.
 
-Verify JSON output:
-
-```bash
-docker compose exec backend \
-  wget -qO- 'http://searxng:8080/search?q=test&format=json' | head -c 200
-```
-
-You should see JSON output starting with {"query":"test", ...}.
-
-CORS and HTTPS
-
-Because the frontend never calls SearXNG directly, CORS is not required for RaiaSpace. The backend talks to SearXNG over the internal Docker network using plain HTTP, which keeps the service private and simple.
-
----
-
-Getting Started (Local Development)
-
-1. Clone the repository
-
-```bash
-git clone https://github.com/Haiere/raiaspace.git
-cd raiaspace
-```
-
-2. Start SearXNG locally
-
-```bash
-docker run -d --name searxng -p 8080:8080 \
-  -v "$PWD/searxng/settings.yml:/etc/searxng/settings.yml:ro" \
-  -e SEARXNG_BASE_URL=http://localhost:8080/ \
-  searxng/searxng:latest
-```
-
-Verify JSON output:
-
-```bash
-curl -s 'http://localhost:8080/search?q=test&format=json' | head -c 200
-```
-
-3. Run the backend
-
-```bash
-cd backend
-npm install
-SEARXNG_URL=http://localhost:8080 \
-FRONTEND_ORIGIN=http://localhost:5500 \
-PORT=3000 \
-npm start
-```
-
-4. Serve the frontend
-
-```bash
-python3 -m http.server 5500
-```
-
-5. Point the frontend to the backend
-
-1. Open http://localhost:5500.
-2. Go to Settings.
-3. Set the backend API base URL to http://localhost:3000.
-4. Save and test.
-5. Run a search.
-
-[!TIP]
-For a production-style local setup, keep the backend URL as /api.
-
----
-
-Deployment (Docker Compose + Caddy)
-
-The reference deployment uses Docker Compose with Caddy for automatic HTTPS. The stack has four services: SearXNG, backend, frontend (nginx), and Caddy. Redis is not included; SearXNG's limiter is disabled by default, so a cache is unnecessary overhead.
-
-Prerequisites
-
-· Server with a public IP
-· Docker Engine 24+ and Docker Compose v2
-· A dedicated domain or subdomain pointing to your server
-· Ports 80 and 443 open in the firewall
-
-1. Prepare .env
-
-```bash
-cp .env.example .env
-nano .env
-```
-
-Example values:
-
-```env
-SEARXNG_SECRET=$(openssl rand -hex 32)
-SEARXNG_BASE_URL=http://localhost:8080/
-RAIASPACE_FRONTEND_URL=https://search.example.com
-DOMAIN_FRONTEND=search.example.com
-LETSENCRYPT_EMAIL=you@example.com
-```
-
-[!IMPORTANT]
-
-· DOMAIN_FRONTEND must be a bare domain or subdomain (no scheme, no trailing slash, no path).
-· RAIASPACE_FRONTEND_URL must match the public origin exactly (with https://, without trailing slash).
-· The SearXNG instance is not exposed publicly in this stack; SEARXNG_BASE_URL is only used internally.
-
-2. Start the stack
-
-```bash
-docker compose up -d --build
-```
-
-The first run pulls images, builds the backend, and issues TLS certificates. The backend container waits for SearXNG to become healthy before starting, and Caddy waits for both.
-
-3. Verify each layer
-
-SearXNG:
-
-```bash
-docker compose exec backend wget -qO- 'http://searxng:8080/search?q=test&format=json' | head -c 200
-```
-
-Backend:
-
-```bash
-curl -s 'https://search.example.com/health'
-curl -s 'https://search.example.com/api/search?q=test&mode=web' | jq .ok
-```
-
-Frontend:
-Open https://search.example.com and run a search. In DevTools -> Network, confirm the request goes to /api/search and returns 200.
-
-4. Inspect logs
-
-```bash
-docker compose logs -f searxng
-docker compose logs -f backend
-docker compose logs -f caddy
-docker compose ps
-```
-
-5. Open firewall
-
-```bash
-sudo ufw allow 80/tcp
-sudo ufw allow 443/tcp
-sudo ufw enable
-```
-
-Updating
-
-```bash
-git pull
-docker compose up -d --build
-docker compose restart searxng
-```
-
----
-
-Configuration
-
-Frontend
-
-Settings are stored in localStorage.
-
-Key Description
-rs_theme Light, dark, or system
-rs_reduced_motion Minimize non-essential animations
-rs_safe_search Safe-search preference
-rs_suggestions Enable autocomplete suggestions
-rs_save_history Store recent searches locally
-rs_language Preferred result language
-rs_region Preferred region
-raiaspace-api-url Backend API base URL (default /api)
-rs_bookmarks Locally saved result links
-rs_history Up to 50 saved queries
-
-[!NOTE]
-Upgrading from v0.1.3 or earlier: the old raiaspace-searxng-url key is migrated automatically and now stores the backend URL.
-
-Backend
-
-Variable Default Description
-PORT 3000 Listen port
-SEARXNG_URL http://searxng:8080 Base URL of SearXNG (trailing slashes are trimmed)
-FRONTEND_ORIGIN http://localhost:3000 Allowed CORS origin (trailing slashes are trimmed)
-FETCH_TIMEOUT_MS 15000 Upstream timeout in milliseconds
-
-Reset Local Data
-
-Use Settings to:
-
-· Clear search history
-· Remove bookmarks
-· Reset the backend URL
-· Restore default preferences
-
-You can also clear site data through your browser settings.
-
----
-
-Keyboard Shortcuts
-
-Action Shortcut
-Focus search box Cmd + K / Ctrl + K
-Open shortcuts panel Cmd + / / Ctrl + /
-Submit search Enter
-Insert a new line Shift + Enter
-Close modal or drawer Esc
-Navigate autocomplete Arrow Up / Arrow Down
-Navigate mode tabs Arrow Left / Arrow Right
-
-[!NOTE]
-Shortcuts are disabled while focus is inside a text input, select, or another control with native keyboard behavior.
-
----
-
-Project Structure
+## Project Structure
 
 ```text
 raiaspace/
 ├── docker-compose.yml
 ├── Caddyfile
-├── .env
 ├── .env.example
 ├── .gitignore
 ├── LICENSE
@@ -508,6 +278,7 @@ raiaspace/
 ├── index.html
 ├── style.css
 ├── script.js
+├── i18n.js
 ├── backend/
 │   ├── server.js
 │   ├── package.json
@@ -516,221 +287,62 @@ raiaspace/
     └── settings.yml
 ```
 
-RaiaSpace intentionally avoids frontend build tooling and runtime dependencies.
+`i18n.js` holds every interface string in English and Bahasa Indonesia. To add a language, copy the `en` block, translate the values, and add the language code to `SUPPORTED`.
 
----
+## Keyboard Shortcuts
 
-Troubleshooting
+| Action | Shortcut |
+|---|---|
+| Focus the search box | Ctrl + K, or `/` when you are not typing |
+| Open the shortcuts panel | Ctrl + / |
+| Submit a search | Enter |
+| New line in the query | Shift + Enter |
+| Close a dialog or panel | Esc |
+| Move through suggestions | Arrow Up and Arrow Down |
+| Move between mode tabs | Arrow Left and Arrow Right |
 
-<details>
-<summary><b>`docker compose` fails with "Set SEARXNG_SECRET in .env"</b></summary>
+On macOS, use Cmd in place of Ctrl.
 
-<br />
+## Troubleshooting
 
-One or more required environment variables are missing. Copy .env.example to .env and fill in every value.
+**Docker Compose stops with "Set SEARXNG_SECRET in .env".** A required variable is missing. Copy `.env.example` to `.env` and fill in every value.
 
-</details>
-
-<details>
-<summary><b>Backend not reachable</b></summary>
-
-<br />
-
-The frontend cannot reach /api/search. Check:
+**The page shows "Could not reach the RaiaSpace backend".** Check that the backend is running and that Caddy forwards `/api/*`:
 
 ```bash
 docker compose ps
 docker compose logs backend
-curl https://search.example.com/health
+curl https://search.example.com/api/health
 ```
 
-Common causes:
+**The page shows "The search service did not accept the request".** JSON output is probably disabled in SearXNG. Confirm that `json` is listed under `search.formats`, that the file is mounted into the container, and restart SearXNG. The command in the Deployment section should print JSON.
 
-· Backend container is not running
-· Reverse proxy is not forwarding /api/*
-· Backend URL is misconfigured
-· TLS certificate has not been issued yet
+**Searches time out.** Some engines are slow or rate-limited. Increase `FETCH_TIMEOUT_MS`, or disable slow engines in SearXNG.
 
-</details>
+**The page uses HTTPS but the backend URL uses HTTP.** The browser blocks this. Reset the backend URL in Settings to `/api`.
 
-<details>
-<summary><b>SearXNG returned 403</b></summary>
+**Caddy cannot get a certificate.** `DOMAIN_FRONTEND` must be a bare domain, the domain must point to this server, and ports 80 and 443 must be open.
 
-<br />
+**Voice search does not work.** The Web Speech API is not available in every browser. Use a supported browser, allow microphone access, and check the language selected in the interface.
 
-JSON output is not enabled.
+**Results are empty.** Try a simpler query, check the safe search level, or confirm that the relevant engines are enabled in SearXNG.
 
-1. Make sure json exists under search.formats in settings.yml.
-2. Confirm the file is mounted inside the container.
-3. Ensure limiter: false is set if needed.
-4. Restart SearXNG.
+## Privacy
 
-</details>
+- RaiaSpace has no user accounts, analytics, telemetry, or cookies.
+- Search terms go from your browser to your backend, then to your SearXNG instance. The project does not operate a hosted backend.
+- Local storage is not encrypted. Do not store secrets there.
+- Local storage can be cleared by the browser, by you, by private browsing, or by extensions.
+- Opening a result sends you to that website, and speech recognition may use a service provided by your browser.
 
-<details>
-<summary><b>SearXNG returned HTML</b></summary>
+## Security Notes
 
-<br />
+- Keep `FRONTEND_ORIGIN` set to the exact frontend origin if the page and the backend are on different origins.
+- Keep SearXNG private. The reference deployment does not publish its port. If you expose it, apply rate limits and keep it updated.
+- Keep dependencies updated, and consider rate limiting at the proxy for public deployments.
+- Result links and thumbnails are accepted only when their address starts with `http://` or `https://`.
 
-This usually means the request hit the wrong endpoint or JSON output is still disabled. Run:
-
-```bash
-docker compose exec backend wget -qO- 'http://searxng:8080/search?q=test&format=json' | head -c 100
-```
-
-</details>
-
-<details>
-<summary><b>Request timed out</b></summary>
-
-<br />
-
-Possible causes:
-
-· One or more SearXNG engines are slow.
-· The instance is rate-limiting requests.
-· Network instability between backend and SearXNG.
-
-Fix: increase FETCH_TIMEOUT_MS or disable slow engines.
-
-</details>
-
-<details>
-<summary><b>Backend works, frontend shows errors</b></summary>
-
-<br />
-
-Check the browser console.
-
-· If it shows http:// on an https:// page, reset the API base URL to /api.
-· If it shows a CORS error, FRONTEND_ORIGIN does not match the page origin.
-
-</details>
-
-<details>
-<summary><b>Caddy fails to get a certificate</b></summary>
-
-<br />
-
-Common causes:
-
-· DOMAIN_FRONTEND contains a scheme (https://) or trailing slash. It must be a bare domain.
-· The domain does not resolve to this server's public IP.
-· Ports 80/443 are blocked by the firewall or cloud security group.
-
-</details>
-
-<details>
-<summary><b>Voice search does not work</b></summary>
-
-<br />
-
-Voice input depends on the Web Speech API, which is not consistently available across browsers. Use a supported browser, grant microphone permission, and confirm the selected language.
-
-</details>
-
-<details>
-<summary><b>Empty results</b></summary>
-
-<br />
-
-Possible causes:
-
-· Query is too specific.
-· Safe search is filtering results.
-· Relevant engines are disabled.
-· The instance is rate-limiting requests.
-· The chosen category is empty or unsupported.
-
-Try a simpler query or switch category.
-
-</details>
-
-<details>
-<summary><b>Bookmarks or history are missing</b></summary>
-
-<br />
-
-Check whether:
-
-· Browser site data was cleared.
-· Private browsing is active.
-· Storage is blocked.
-· The origin changed.
-· A browser extension is clearing local storage.
-
-</details>
-
----
-
-Privacy
-
-RaiaSpace is a self-hosted, local-first stack.
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-What it does not provide
-
-· No hosted backend operated by the project
-· No user accounts
-· No cloud bookmark database
-· No hosted history sync
-· No analytics or telemetry
-
-</td>
-<td width="50%" valign="top">
-
-Query routing
-
-Search terms go from your browser to your backend, then to your SearXNG instance. RaiaSpace itself does not send your queries to a project-operated server.
-
-</td>
-</tr>
-</table>
-
-Local storage: Search history, bookmarks, and preferences are stored in browser storage under your RaiaSpace origin. This storage is persistent by default but can be cleared by the browser, the user, private browsing, or extensions.
-
-External requests: RaiaSpace may communicate with:
-
-· Your backend
-· Your SearXNG instance
-· Remote result URLs when opened
-· Browser speech-recognition services, depending on browser support
-
----
-
-Security Considerations
-
-Backend exposure
-
-The backend is meant to be reachable through HTTPS. Protect it by:
-
-· Restricting FRONTEND_ORIGIN to the exact frontend origin
-· Running it behind a reverse proxy with TLS
-· Keeping dependencies updated
-· Adding rate limiting if the deployment is public
-
-SearXNG exposure
-
-In the reference deployment, SearXNG is not exposed to the public internet. That is the safest default. If you expose it publicly:
-
-· Apply rate limits
-· Monitor resource usage
-· Keep it updated
-· Avoid exposing admin interfaces
-
-Search queries
-
-Search queries may contain sensitive information. Self-hosting gives you control, but upstream search engines can still process requests depending on your SearXNG configuration.
-
-Local storage
-
-[!WARNING]
-Local storage is not encrypted. Do not store secrets, credentials, or private tokens there.
-
-Suggested CSP
+A Content Security Policy that fits this frontend:
 
 ```text
 default-src 'self';
@@ -740,141 +352,66 @@ script-src 'self';
 connect-src 'self';
 ```
 
-Adjust connect-src if the frontend uses a different backend origin.
+`style-src 'unsafe-inline'` is needed because the interface uses inline `style` attributes. Adjust `connect-src` if the backend is on another origin.
 
----
+## Browser Support
 
-Browser Support
+| Browser | Version | Notes |
+|---|---|---|
+| Chrome | 90 or newer | Core search. Voice depends on the platform. |
+| Edge | 90 or newer | Core search. Voice depends on the platform. |
+| Firefox | 88 or newer | Core search. Speech recognition may be limited. |
+| Safari | 15.4 or newer | Core search. Speech features vary. |
+| Mobile browsers | Recent versions | Responsive layout. Microphone permission may be required. |
 
-Browser Version Notes
-Chrome 90+ Core search; voice depends on platform
-Edge 90+ Core search; voice depends on platform
-Firefox 88+ Core search; speech recognition may be limited
-Safari 15.4+ Core search; speech features vary
-iOS Safari Recent Responsive layout; permission restrictions may apply
-Android Chrome Recent Responsive layout; microphone and camera permissions may be required
+## Contributing
 
-Feature availability depends on browser APIs, device permissions, SearXNG configuration, and the selected search mode.
+Contributions are welcome. Please keep these principles:
 
----
-
-Contributing
-
-Contributions are welcome.
-
-Core principles to preserve:
-
-· No fake or placeholder results.
-· No demo mode that hides missing backend data.
-· No unnecessary external dependencies.
-· No analytics or telemetry.
-· No hidden query forwarding.
-· No secrets or private instance credentials in source files.
-· Keyboard accessibility for interactive elements.
-· Clear error states for failed requests.
-· Responsive behavior on mobile and desktop.
-· Reduced-motion support.
+- No fake or placeholder results, and no demo mode that hides missing backend data
+- No unnecessary dependencies, and no analytics or telemetry
+- No secrets or private instance URLs in source files
+- Keyboard access for every interactive element
+- Clear error states, and responsive behavior on mobile and desktop
+- Reduced-motion support
 
 Workflow:
 
-1. Fork the repository.
-2. Create a branch.
-3. Make your changes.
-4. Test with a real SearXNG instance and backend.
-5. Test with a broken or unavailable backend.
-6. Test with a broken or unavailable SearXNG instance.
-7. Test keyboard and screen-reader behavior.
-8. Commit your changes.
-9. Push the branch.
-10. Open a pull request.
+1. Fork the repository and create a branch.
+2. Make your changes.
+3. Test with a real SearXNG instance and backend.
+4. Test with the backend stopped and with SearXNG stopped.
+5. Test keyboard and screen-reader behavior.
+6. Open a pull request.
 
-[!TIP]
-Open an issue first for major architectural changes.
+Open an issue first for large architectural changes.
 
-Do not commit:
+Do not commit `.env` files, SearXNG secret keys, API tokens, private instance URLs, search history, or bookmarks.
 
-· .env files with real secrets.
-· SearXNG passwords or secret keys.
-· API tokens.
-· Private instance URLs.
-· Personal search history.
-· Private bookmarks.
-· Generated browser-storage exports.
+## License
 
----
+RaiaSpace is released under the MIT License. See the [LICENSE](LICENSE) file. The license covers this project's code, not the content returned by search engines or websites.
 
-License
+## Version History
 
-RaiaSpace is released under the MIT License.
+### v0.1.6 (current)
 
-See the LICENSE file for full license text.
+- Backend: parameters are validated, errors use stable codes, and `/api/health` replaces `/health`. Query text is no longer logged. Result links are checked for safe schemes.
+- Backend: the `exact` parameter is added to the query instead of replacing it, and `filetype` now works as a query operator.
+- Deployment: fixed the Docker Compose dependency syntax, the Caddy static file route, and the health check path. Added `i18n.js` to the frontend mounts.
+- Frontend: interface in English and Bahasa Indonesia, a Raia AI mode with a link to the separate project, a plain background, and larger icons with 44 by 44 pixel touch targets.
+- Frontend: removed image, file, and camera search, the result tabs, the Sign in buttons, and the unused Language, Region, and Safe search settings. Fixed escaping of result attributes.
+- Frontend: the connection test runs only when you press Test.
 
-[!NOTE]
-The MIT License covers the project code, not content returned by search engines or external websites.
+### v0.1.5
 
----
+- Backend and deployment: Dockerfile uses `npm install --omit=dev`, Redis removed from the stack, backend health check added, required `.env` variables fail loudly, trailing slashes trimmed.
+- Backend API: `site`, `exclude`, `exact`, and `filetype` forwarded to SearXNG, `page` validated.
 
-Version History
+### v0.1.4
 
-v0.1.5 - Current
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-Backend & Deployment
-
-· Dockerfile now uses npm install --omit=dev so image builds work without a lockfile
-· Redis removed from the stack (unused with the limiter disabled)
-· Backend healthcheck added; Caddy waits for SearXNG and backend to be healthy
-· Required .env variables now fail loudly when missing
-· SEARXNG_URL / FRONTEND_ORIGIN trailing slashes trimmed automatically
-
-</td>
-<td width="50%" valign="top">
-
-Backend API
-
-· site, exclude, exact, and filetype filters are now actually forwarded to SearXNG (translated to query operators)
-· page parameter validated (minimum 1)
-
-</td>
-</tr>
-</table>
-
-v0.1.4
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-Backend & Deployment
-
-· Added a backend service (backend/server.js) that proxies SearXNG server-side
-· Removed direct browser-to-SearXNG calls
-· Eliminated CORS and mixed-content issues
-· Added Docker Compose deployment with SearXNG, backend, frontend, and Caddy
-· Added automatic HTTPS via Caddy and Let's Encrypt
-· Introduced a stable JSON contract between frontend and backend
-· Added a health endpoint used by Docker and the frontend
-· Added structured backend error responses and status codes
-
-</td>
-<td width="50%" valign="top">
-
-Frontend & UX
-
-· Changed settings to store the backend API base URL instead of a SearXNG URL
-· Added automatic migration of the legacy raiaspace-searxng-url key
-· Added local search history and bookmarks
-· Added themes and reduced-motion support
-· Added multimodal input controls (voice, image, file, and camera)
-· Added keyboard shortcuts and improved responsive behavior
-· Added explicit no-demo-results behavior
-
-</td>
-</tr>
-</table>
+- Added the backend service, removed direct browser-to-SearXNG calls, added Docker Compose deployment with automatic HTTPS, and introduced a stable JSON contract.
+- Added local history and bookmarks, themes, reduced-motion support, and keyboard shortcuts.
 
 ---
 
@@ -882,6 +419,6 @@ Frontend & UX
 
 Built for focused discovery and self-hosted search.
 
-RaiaSpace v0.1.5
+RaiaSpace v0.1.6
 
 </div>

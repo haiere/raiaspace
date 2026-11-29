@@ -1,10 +1,10 @@
 /* ============================================================
-   RaiaSpace Search v0.1.5 
+   RaiaSpace Search v0.1.6
+   Strings come from i18n.js (window.RaiaI18n).
    ============================================================ */
 (function () {
     "use strict";
 
-    /* ============ ICON LIBRARY ============ */
     const ICONS = {
         web: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>',
         ai: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M3 12h3M18 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/><circle cx="12" cy="12" r="3.5"/></svg>',
@@ -37,149 +37,135 @@
         image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5-11 11"/></svg>'
     };
 
+    ICONS.mic = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+
+    /* ============ HELPERS ============ */
+    const t = (key, vars) => window.RaiaI18n.t(key, vars);
+    const $ = id => document.getElementById(id);
+
+    function escapeHTML(s) {
+        const d = document.createElement("div");
+        d.textContent = String(s == null ? "" : s);
+        return d.innerHTML;
+    }
+    // Attribute values need quotes escaped too. Search results are untrusted.
+    function escapeAttr(s) {
+        return escapeHTML(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+    function errorKey(code) {
+        const key = "err." + code;
+        return window.RaiaI18n.has(key) ? key : "err.backend";
+    }
+    function numberLocale() {
+        return window.RaiaI18n.lang === "id" ? "id-ID" : "en-US";
+    }
+
+    function toast(message) {
+        const stack = $("toastStack");
+        if (!stack) return;
+        const el = document.createElement("div");
+        el.className = "toast";
+        el.innerHTML = ICONS.check + "<span>" + escapeHTML(message) + "</span>";
+        stack.appendChild(el);
+        requestAnimationFrame(() => el.classList.add("show"));
+        setTimeout(() => {
+            el.classList.remove("show");
+            setTimeout(() => el.remove(), 220);
+        }, 2800);
+    }
+
+    function timeAgo(ts) {
+        const diff = Math.max(0, Date.now() - ts);
+        const min = Math.floor(diff / 60000);
+        if (min < 1) return t("time.justNow");
+        if (min < 60) return t("time.minAgo", { n: min });
+        const hr = Math.floor(min / 60);
+        if (hr < 24) return t("time.hourAgo", { n: hr });
+        return t("time.dayAgo", { n: Math.floor(hr / 24) });
+    }
+
+    function copyToClipboard(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text)
+                .then(() => toast(t("result.linkCopied")))
+                .catch(() => toast(t("result.copyFailed")));
+        } else {
+            toast(t("result.copyUnsupported"));
+        }
+    }
+
+    function doShare(title, url) {
+        if (navigator.share) {
+            navigator.share({ title, url }).catch(() => {});
+        } else {
+            copyToClipboard(url);
+            toast(t("result.shareFallback"));
+        }
+    }
+
     /* ============ STORE ============ */
     const Store = {
-        get(k, fb) { try { const v = localStorage.getItem(k); return v === null ? fb : JSON.parse(v); } catch (e) { return fb; } },
-        set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
-        del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+        get(k, fb) {
+            try {
+                const v = localStorage.getItem(k);
+                return v === null ? fb : JSON.parse(v);
+            } catch (e) { return fb; }
+        },
+        set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
     };
 
     /* ============ STATE ============ */
-    // Same-origin by default. Override with a full URL if the API lives elsewhere.
+    // Same-origin by default (Caddy routes /api to the backend).
     const DEFAULT_API_BASE_URL = "/api";
+    const API_TIMEOUT_MS = 15000;
+    const FALLBACK_MODES = ["maps", "shopping", "social", "files"];
+
+    const FILTER_DEFAULTS = { fDate: "", fLang: "", fSafe: "1", fFileType: "", fDomain: "", fExclude: "", fExact: "" };
+    const FILTER_SELECTS = ["fDate", "fLang", "fSafe", "fFileType"];
+    const FILTER_INPUTS = ["fDomain", "fExclude", "fExact"];
+
+    let storedApiUrl = null;
+    try { storedApiUrl = localStorage.getItem("raiaspace-api-url"); } catch (e) { /* storage unavailable */ }
+
     const State = {
         theme: Store.get("rs_theme", "system"),
         reducedMotion: Store.get("rs_reduced_motion", false),
-        safeSearch: Store.get("rs_safe_search", true),
         suggestionsEnabled: Store.get("rs_suggestions", true),
         saveHistory: Store.get("rs_save_history", true),
         history: Store.get("rs_history", []),
         mode: "web",
         filters: {},
         activeFilterCount: 0,
-        // Backward compat: migrate old searxng-url key to api-url
-        apiBaseUrl: localStorage.getItem("raiaspace-api-url")
-            || (function () {
-                const legacy = localStorage.getItem("raiaspace-searxng-url");
-                if (legacy) {
-                    localStorage.removeItem("raiaspace-searxng-url");
-                    localStorage.setItem("raiaspace-api-url", DEFAULT_API_BASE_URL);
-                }
-                return DEFAULT_API_BASE_URL;
-            })(),
-        apiStatus: "untested",
+        apiBaseUrl: storedApiUrl || DEFAULT_API_BASE_URL,
         currentPage: 1,
         lastQuery: "",
-        imageFile: null,
-        genericFile: null,
-        activeTab: "All"
+        lastRender: null,
+        activeTab: null
     };
 
     /* ============ CONSTANTS ============ */
     const MODES = [
-        { id: "web", label: "Web", icon: "web", desc: "Search across the public web." },
-        { id: "ai", label: "AI Answer", icon: "ai", desc: "Ask a complex question and get a structured answer." },
-        { id: "images", label: "Images", icon: "images", desc: "Find visual results, products, and references." },
-        { id: "videos", label: "Videos", icon: "videos", desc: "Search tutorials, explainers, and video content." },
-        { id: "news", label: "News", icon: "news", desc: "Explore recent reports and current events." },
-        { id: "maps", label: "Maps", icon: "maps", desc: "Find places, directions, and local information." },
-        { id: "shopping", label: "Shopping", icon: "shopping", desc: "Compare products, prices, and reviews." },
-        { id: "academic", label: "Academic", icon: "academic", desc: "Find research papers, journals, and scholarly sources." },
-        { id: "social", label: "Social", icon: "social", desc: "Search public discussions and communities." },
-        { id: "files", label: "Files", icon: "files", desc: "Search documents and file-type focused results." }
+        { id: "web", icon: "web" },
+        { id: "ai", icon: "ai" },
+        { id: "images", icon: "images" },
+        { id: "videos", icon: "videos" },
+        { id: "news", icon: "news" },
+        { id: "maps", icon: "maps" },
+        { id: "shopping", icon: "shopping" },
+        { id: "academic", icon: "academic" },
+        { id: "social", icon: "social" },
+        { id: "files", icon: "files" }
     ];
-
-    const PLACEHOLDERS = {
-        web: "Search the web, ask a question, or paste a link…",
-        ai: "Ask a complex question…",
-        images: "Describe an image to find…",
-        videos: "Search for tutorials, explainers, videos…",
-        news: "Search recent news and reports…",
-        maps: "Search places, addresses, directions…",
-        shopping: "Search products, brands, prices…",
-        academic: "Search papers, journals, authors…",
-        social: "Search discussions and communities…",
-        files: "Search documents (PDF, DOCX, TXT)…"
-    };
-
-    const TRENDING = [
-        { title: "Latest space exploration missions", category: "Science" },
-        { title: "Frontend performance techniques", category: "Technology" },
-        { title: "Lossless audio format comparison", category: "Audio" },
-        { title: "New developments in AI", category: "Technology" },
-        { title: "Climate technology breakthroughs", category: "Environment" },
-        { title: "Modern aerospace engineering", category: "Engineering" }
-    ];
+    const MORE_MODE_IDS = ["maps", "shopping", "academic", "social", "files"];
 
     const FEATURES = [
-        { icon: "fast", title: "Fast by default", desc: "Get to useful results with a focused, low-distraction interface." },
-        { icon: "layers", title: "Search your way", desc: "Switch between web, AI, image, video, news, academic, and shopping modes." },
-        { icon: "sparkle", title: "Multimodal input", desc: "Search using text, voice, images, camera input, URLs, and documents." },
-        { icon: "shield", title: "Privacy-focused", desc: "Keep your search experience clear, transparent, and under your control." }
+        { icon: "fast", key: "feature.focus" },
+        { icon: "layers", key: "feature.modes" },
+        { icon: "mic", key: "feature.voice" },
+        { icon: "shield", key: "feature.private" }
     ];
 
-    const SUGGESTION_POOL = [
-        "artificial intelligence trends", "space exploration news", "best lossless audio formats",
-        "frontend performance techniques", "climate technology", "aerospace engineering jobs",
-        "how does search indexing work", "privacy focused browsers", "machine learning basics",
-        "renewable energy breakthroughs"
-    ];
-
-    // Mode → backend query parameters. The backend handles the SearXNG category mapping.
-    const LANGUAGE_CODE_MAP = { "English": "en", "Bahasa Indonesia": "id", "Spanish": "es", "Japanese": "ja", "Any language": "" };
-    const SAFE_SEARCH_MAP = { "Moderate": "1", "Strict": "2", "Off": "0" };
-    const TIME_RANGE_MAP = { "Any time": "", "Past hour": "day", "Past day": "day", "Past week": "week", "Past month": "month", "Past year": "year" };
-    const API_TIMEOUT_MS = 15000;
-
-    const RESULT_TABS = ["All", "AI Overview", "Images", "Videos", "News", "Discussions"];
-
-    /* ============ HELPERS ============ */
-    function $(id) { return document.getElementById(id); }
-    function escapeHTML(s) { const d = document.createElement("div"); d.textContent = String(s == null ? "" : s); return d.innerHTML; }
-    function escapeAttr(s) { return escapeHTML(s); }
-    function capitalize(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ""; }
-
-    function toast(msg) {
-        const stack = $("toastStack");
-        if (!stack) return;
-        const el = document.createElement("div");
-        el.className = "toast";
-        el.innerHTML = ICONS.check + "<span>" + escapeHTML(msg) + "</span>";
-        stack.appendChild(el);
-        requestAnimationFrame(() => el.classList.add("show"));
-        setTimeout(() => { el.classList.remove("show"); setTimeout(() => el.remove(), 220); }, 2800);
-    }
-
-    function timeAgo(ts) {
-        const diff = Math.max(0, Date.now() - ts);
-        const min = Math.floor(diff / 60000);
-        if (min < 1) return "just now";
-        if (min < 60) return min + "m ago";
-        const hr = Math.floor(min / 60);
-        if (hr < 24) return hr + "h ago";
-        return Math.floor(hr / 24) + "d ago";
-    }
-
-    function formatBytes(b) {
-        if (b < 1024) return b + " B";
-        if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
-        return (b / 1048576).toFixed(1) + " MB";
-    }
-
-    function copyToClipboard(text) {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(() => toast("Link copied")).catch(() => toast("Could not copy link"));
-        } else {
-            toast("Copy not supported in this browser");
-        }
-    }
-
-    function doShare(title, url) {
-        if (navigator.share) { navigator.share({ title, url }).catch(() => {}); }
-        else { copyToClipboard(url); toast("Share unavailable — link copied"); }
-    }
-
-    /* ============ THEME ============ */
+    /* ============ THEME / MOTION ============ */
     function applyTheme() {
         let effective = State.theme;
         if (effective === "system") {
@@ -191,138 +177,16 @@
         });
     }
 
-    function setTheme(t) { State.theme = t; Store.set("rs_theme", t); applyTheme(); }
-
-    /* ============ BACKEND CLIENT ============ */
-    let searchAbortController = null;
-
-    // Accepts "/api", "api", "https://api.example.com", "https://api.example.com/"
-    // Returns a normalized base with no trailing slash.
-    function normalizeApiBaseUrl(raw) {
-        if (!raw || !raw.trim()) {
-            return { valid: false, error: "Enter a valid API base URL or a relative path like /api." };
-        }
-        const trimmed = raw.trim();
-        // Relative path
-        if (trimmed.startsWith("/") || (!trimmed.includes("://") && !trimmed.startsWith("http"))) {
-            let path = trimmed.replace(/\/+$/, "");
-            if (!path.startsWith("/")) path = "/" + path;
-            return { valid: true, url: path, error: null };
-        }
-        try {
-            const parsed = new URL(trimmed);
-            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-                return { valid: false, error: "Only HTTP and HTTPS URLs are supported." };
-            }
-            let clean = parsed.origin + parsed.pathname.replace(/\/+$/, "");
-            clean = clean.replace(/\/+$/, "");
-            return { valid: true, url: clean, error: null };
-        } catch (e) {
-            return { valid: false, error: "Enter a valid HTTP or HTTPS URL." };
-        }
+    function setTheme(choice) {
+        State.theme = choice;
+        Store.set("rs_theme", choice);
+        applyTheme();
     }
 
-    function buildBackendUrl(query, filters, mode, page) {
-        const base = normalizeApiBaseUrl(State.apiBaseUrl || DEFAULT_API_BASE_URL);
-        if (!base.valid) return { valid: false, error: base.error };
-
-        const params = new URLSearchParams({
-            q: query,
-            mode,
-            page: String(page || 1)
-        });
-
-        const f = filters || {};
-        const lang = LANGUAGE_CODE_MAP[f.fLang] || "";
-        if (lang) params.set("language", lang);
-
-        const tr = TIME_RANGE_MAP[f.fDate] || "";
-        if (tr) params.set("time_range", tr);
-
-        const safe = SAFE_SEARCH_MAP[f.fSafe];
-        if (safe !== undefined) params.set("safesearch", safe);
-
-        // The backend does not (yet) implement these advanced operators,
-        // but we pass them through so they can be added server-side later.
-        if (f.fFileType && f.fFileType !== "Any type") params.set("filetype", f.fFileType);
-        if (f.fDomain) params.set("site", f.fDomain.trim());
-        if (f.fExclude) params.set("exclude", f.fExclude.trim());
-        if (f.fExact) params.set("exact", f.fExact.trim());
-
-        return { valid: true, requestUrl: base.url + "/search?" + params.toString() };
-    }
-
-    async function searchWithBackend(query, filters, mode, page) {
-        if (searchAbortController) searchAbortController.abort();
-        const controller = new AbortController();
-        searchAbortController = controller;
-
-        let timedOut = false;
-        const timeoutId = setTimeout(() => { timedOut = true; controller.abort(); }, API_TIMEOUT_MS);
-        const t0 = performance.now();
-
-        const built = buildBackendUrl(query, filters, mode, page);
-        if (!built.valid) { clearTimeout(timeoutId); return { ok: false, errorType: "invalid-url", message: built.error }; }
-
-        let response;
-        try {
-            response = await fetch(built.requestUrl, {
-                method: "GET",
-                headers: { "Accept": "application/json" },
-                signal: controller.signal
-            });
-        } catch (err) {
-            clearTimeout(timeoutId);
-            if (err && err.name === "AbortError") {
-                if (timedOut) return { ok: false, errorType: "timeout", message: "The search request took too long. Try again or check your backend." };
-                return { ok: false, errorType: "cancelled", message: "Search cancelled." };
-            }
-            return {
-                ok: false,
-                errorType: "network",
-                message: "Could not reach the RaiaSpace backend. Check that it is running and reachable.",
-                technical: String(err)
-            };
-        }
-        clearTimeout(timeoutId);
-        const elapsedMs = performance.now() - t0;
-
-        let payload = null;
-        try { payload = await response.json(); }
-        catch (e) { payload = null; }
-
-        if (!response.ok || !payload || payload.ok !== true) {
-            const message = (payload && payload.error) || ("Backend returned HTTP " + response.status + ".");
-            return { ok: false, errorType: "backend", message, technical: "HTTP " + response.status };
-        }
-
-        return {
-            ok: true,
-            data: payload,
-            elapsedMs
-        };
-    }
-
-    async function checkBackendConnection(baseUrl) {
-        const norm = normalizeApiBaseUrl(baseUrl);
-        if (!norm.valid) return { status: "invalid", message: norm.error };
-
-        const prev = State.apiBaseUrl;
-        State.apiBaseUrl = norm.url;
-        // Use a cheap query; the backend will hit SearXNG, which also validates the chain.
-        const result = await searchWithBackend("connectivity test", {}, "web", 1);
-        State.apiBaseUrl = prev;
-
-        if (result.ok) {
-            return { status: "ok", message: "Backend is reachable and returned valid JSON." };
-        }
-        if (result.errorType === "cancelled") {
-            return { status: "network", message: "Connection test cancelled." };
-        }
-        if (result.errorType === "timeout") {
-            return { status: "timeout", message: "Backend did not respond in time." };
-        }
-        return { status: "network", message: result.message };
+    function applyMotion() {
+        const ms = State.reducedMotion ? "0.001ms" : null;
+        document.documentElement.style.setProperty("--dur-fast", ms || "140ms");
+        document.documentElement.style.setProperty("--dur-med", ms || "260ms");
     }
 
     /* ============ DRAWER / MODAL HELPERS ============ */
@@ -330,11 +194,16 @@
         if (e.key !== "Tab") return;
         const openEl = document.querySelector(".modal-overlay.open .modal, .side-drawer.open, .mobile-drawer.open");
         if (!openEl) return;
-        const focusables = openEl.querySelectorAll('button, input, select, a, [tabindex]:not([tabindex="-1"])');
-        if (!focusables.length) return;
-        const first = focusables[0], last = focusables[focusables.length - 1];
+        const focusables = openEl.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])');
+        const visible = Array.from(focusables).filter(el => !el.hidden && el.offsetParent !== null);
+        if (!visible.length) return;
+        const first = visible[0], last = visible[visible.length - 1];
         if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+
+    function anyOverlayOpen() {
+        return !!document.querySelector(".side-drawer.open, .mobile-drawer.open, .modal-overlay.open");
     }
 
     function openDrawer(overlayId, drawerId, trigger) {
@@ -355,8 +224,11 @@
         if (!overlay || !drawer) return;
         overlay.classList.remove("open");
         drawer.classList.remove("open");
-        if (drawer._trigger) { drawer._trigger.setAttribute("aria-expanded", "false"); drawer._trigger.focus(); }
-        if (!document.querySelector(".side-drawer.open, .mobile-drawer.open, .modal-overlay.open")) {
+        if (drawer._trigger) {
+            drawer._trigger.setAttribute("aria-expanded", "false");
+            drawer._trigger.focus();
+        }
+        if (!anyOverlayOpen()) {
             document.body.style.overflow = "";
             document.removeEventListener("keydown", trapFocus);
         }
@@ -378,7 +250,7 @@
         if (!overlay) return;
         overlay.classList.remove("open");
         if (overlay._trigger) overlay._trigger.focus();
-        if (!document.querySelector(".side-drawer.open, .mobile-drawer.open, .modal-overlay.open")) {
+        if (!anyOverlayOpen()) {
             document.body.style.overflow = "";
             document.removeEventListener("keydown", trapFocus);
         }
@@ -396,164 +268,225 @@
     const resultsView = $("resultsView");
     const resultsContent = $("resultsContent");
     const modesRow = $("modesRow");
-
-    /* ============ THEME / MOTION INIT ============ */
-    const toggleReducedMotion = $("toggleReducedMotion");
-    if (toggleReducedMotion) {
-        toggleReducedMotion.checked = State.reducedMotion;
-        toggleReducedMotion.addEventListener("change", e => {
-            State.reducedMotion = e.target.checked;
-            Store.set("rs_reduced_motion", State.reducedMotion);
-            document.documentElement.style.setProperty("--dur-fast", State.reducedMotion ? "0.001ms" : "140ms");
-            document.documentElement.style.setProperty("--dur-med", State.reducedMotion ? "0.001ms" : "260ms");
-        });
-    }
-    if (State.reducedMotion) {
-        document.documentElement.style.setProperty("--dur-fast", "0.001ms");
-        document.documentElement.style.setProperty("--dur-med", "0.001ms");
-    }
-
-    document.querySelectorAll("#themeSeg [data-theme-choice]").forEach(btn => {
-        btn.addEventListener("click", () => setTheme(btn.dataset.themeChoice));
-    });
-    document.querySelectorAll("#mobileThemeSeg [data-theme-choice]").forEach(btn => {
-        btn.addEventListener("click", () => setTheme(btn.dataset.themeChoice));
-    });
-
-    applyTheme();
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-        if (State.theme === "system") applyTheme();
-    });
-
-    /* ============ SETTINGS TOGGLES ============ */
-    const toggleSafeSearch = $("toggleSafeSearch");
-    if (toggleSafeSearch) {
-        toggleSafeSearch.checked = State.safeSearch;
-        toggleSafeSearch.addEventListener("change", e => { State.safeSearch = e.target.checked; Store.set("rs_safe_search", State.safeSearch); });
-    }
-    const toggleSuggestions = $("toggleSuggestions");
-    if (toggleSuggestions) {
-        toggleSuggestions.checked = State.suggestionsEnabled;
-        toggleSuggestions.addEventListener("change", e => { State.suggestionsEnabled = e.target.checked; Store.set("rs_suggestions", State.suggestionsEnabled); });
-    }
-    const toggleSaveHistory = $("toggleSaveHistory");
-    if (toggleSaveHistory) {
-        toggleSaveHistory.checked = State.saveHistory;
-        toggleSaveHistory.addEventListener("change", e => { State.saveHistory = e.target.checked; Store.set("rs_save_history", State.saveHistory); });
-    }
-
-    /* ============ BACKEND SETTINGS UI ============ */
+    const modeDesc = $("modeDesc");
+    const trendGrid = $("trendGrid");
+    const featureGrid = $("featureGrid");
+    const navMoreBtn = $("navMoreBtn");
+    const navMoreMenu = $("navMoreMenu");
+    const setupAccordion = $("setupAccordion");
+    const setupAccordionHead = $("setupAccordionHead");
     const apiBaseUrlInput = $("apiBaseUrlInput");
     const apiStatusPill = $("apiStatusPill");
     const apiStatusText = $("apiStatusText");
     const httpsWarnBanner = $("httpsWarnBanner");
     const dataSourceSub = $("dataSourceSub");
+    const settingsBtn = $("settingsBtn");
 
-    if (apiBaseUrlInput) apiBaseUrlInput.value = State.apiBaseUrl;
+    /* ============ SETTINGS ============ */
+    const toggleReducedMotion = $("toggleReducedMotion");
+    toggleReducedMotion.checked = State.reducedMotion;
+    toggleReducedMotion.addEventListener("change", e => {
+        State.reducedMotion = e.target.checked;
+        Store.set("rs_reduced_motion", State.reducedMotion);
+        applyMotion();
+    });
+    applyMotion();
 
-    function setStatusPill(state, text) {
-        if (!apiStatusPill || !apiStatusText) return;
-        apiStatusPill.className = "status-pill" + (state ? " " + state : "");
-        apiStatusText.textContent = text;
+    document.querySelectorAll("[data-theme-choice]").forEach(btn => {
+        btn.addEventListener("click", () => setTheme(btn.dataset.themeChoice));
+    });
+    applyTheme();
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+        if (State.theme === "system") applyTheme();
+    });
+
+    const uiLanguageSelect = $("uiLanguageSelect");
+    uiLanguageSelect.value = window.RaiaI18n.lang;
+    uiLanguageSelect.addEventListener("change", e => window.RaiaI18n.setLanguage(e.target.value));
+
+    const toggleSuggestions = $("toggleSuggestions");
+    toggleSuggestions.checked = State.suggestionsEnabled;
+    toggleSuggestions.addEventListener("change", e => {
+        State.suggestionsEnabled = e.target.checked;
+        Store.set("rs_suggestions", State.suggestionsEnabled);
+    });
+
+    const toggleSaveHistory = $("toggleSaveHistory");
+    toggleSaveHistory.checked = State.saveHistory;
+    toggleSaveHistory.addEventListener("change", e => {
+        State.saveHistory = e.target.checked;
+        Store.set("rs_save_history", State.saveHistory);
+    });
+
+    /* ============ BACKEND CLIENT ============ */
+    let searchAbortController = null;
+    let pillState = { cls: "", key: "status.untested", vars: null };
+
+    // Accepts "/api", "api", "https://api.example.com", "https://api.example.com/".
+    // Returns a normalized base with no trailing slash.
+    function normalizeApiBaseUrl(raw) {
+        const trimmed = (raw || "").trim();
+        if (!trimmed) return { valid: false, code: "invalid_url" };
+        if (trimmed.startsWith("/") || (!trimmed.includes("://") && !trimmed.startsWith("http"))) {
+            let path = trimmed.replace(/\/+$/, "");
+            if (!path.startsWith("/")) path = "/" + path;
+            return { valid: true, url: path };
+        }
+        try {
+            const parsed = new URL(trimmed);
+            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return { valid: false, code: "invalid_url" };
+            return { valid: true, url: (parsed.origin + parsed.pathname).replace(/\/+$/, "") };
+        } catch (e) {
+            return { valid: false, code: "invalid_url" };
+        }
     }
 
-    const STATUS_LABELS = {
-        untested: { cls: "", text: "Not tested" },
-        testing: { cls: "", text: "Testing…" },
-        ok: { cls: "ok", text: "Backend is reachable and returned valid JSON." },
-        cors: { cls: "err", text: "The backend may be blocking browser requests (CORS)." },
-        network: { cls: "err", text: "RaiaSpace could not reach the backend." },
-        invalid: { cls: "err", text: "Enter a valid API base URL or a relative path like /api." },
-        timeout: { cls: "err", text: "The request took too long." }
-    };
+    function buildBackendUrl(query, filters, mode, page, base) {
+        const norm = normalizeApiBaseUrl(base || State.apiBaseUrl || DEFAULT_API_BASE_URL);
+        if (!norm.valid) return { valid: false, code: norm.code };
+
+        const f = Object.assign({}, FILTER_DEFAULTS, filters || {});
+        const params = new URLSearchParams({ q: query, mode, page: String(page || 1) });
+        if (f.fLang) params.set("language", f.fLang);
+        if (f.fDate) params.set("time_range", f.fDate);
+        if (f.fSafe !== "") params.set("safesearch", f.fSafe);
+        if (f.fFileType) params.set("filetype", f.fFileType);
+        if (f.fDomain) params.set("site", f.fDomain);
+        if (f.fExclude) params.set("exclude", f.fExclude);
+        if (f.fExact) params.set("exact", f.fExact);
+
+        return { valid: true, requestUrl: norm.url + "/search?" + params.toString() };
+    }
+
+    // Returns { ok: true, data, elapsedMs } or { ok: false, code, technical }.
+    // Codes come from the backend, or are "network", "timeout", "cancelled", "invalid_url".
+    async function searchWithBackend(query, filters, mode, page, baseOverride) {
+        if (searchAbortController) searchAbortController.abort();
+        const controller = new AbortController();
+        searchAbortController = controller;
+
+        let timedOut = false;
+        const timeoutId = setTimeout(() => { timedOut = true; controller.abort(); }, API_TIMEOUT_MS);
+        const t0 = performance.now();
+
+        const built = buildBackendUrl(query, filters, mode, page, baseOverride);
+        if (!built.valid) { clearTimeout(timeoutId); return { ok: false, code: built.code }; }
+
+        let response;
+        try {
+            response = await fetch(built.requestUrl, {
+                method: "GET",
+                headers: { Accept: "application/json" },
+                signal: controller.signal
+            });
+        } catch (err) {
+            clearTimeout(timeoutId);
+            if (err && err.name === "AbortError") {
+                return { ok: false, code: timedOut ? "timeout" : "cancelled" };
+            }
+            return { ok: false, code: "network" };
+        }
+        clearTimeout(timeoutId);
+        const elapsedMs = performance.now() - t0;
+
+        let payload = null;
+        try { payload = await response.json(); } catch (e) { payload = null; }
+
+        if (!response.ok || !payload || payload.ok !== true) {
+            const code = payload && typeof payload.code === "string" ? payload.code : "backend";
+            return { ok: false, code, technical: "HTTP " + response.status };
+        }
+        return { ok: true, data: payload, elapsedMs };
+    }
+
+    async function checkBackendConnection(base) {
+        const norm = normalizeApiBaseUrl(base);
+        if (!norm.valid) return { ok: false, code: "invalid_url" };
+        const result = await searchWithBackend("connectivity test", {}, "web", 1, norm.url);
+        return result.ok ? { ok: true } : { ok: false, code: result.code };
+    }
+
+    function setStatusPill(cls, key, vars) {
+        if (!apiStatusPill || !apiStatusText) return;
+        pillState = { cls, key, vars: vars || null };
+        apiStatusPill.className = "status-pill" + (cls ? " " + cls : "");
+        apiStatusText.textContent = t(key, vars);
+    }
 
     function checkHttpsMismatch() {
-        if (!httpsWarnBanner) return;
         const pageHttps = location.protocol === "https:";
         const urlHttp = State.apiBaseUrl && State.apiBaseUrl.startsWith("http://");
         httpsWarnBanner.hidden = !(pageHttps && urlHttp);
     }
 
     function refreshBackendUI() {
-        if (dataSourceSub) dataSourceSub.textContent = "Queries are proxied through " + State.apiBaseUrl;
+        dataSourceSub.textContent = t("settings.sendTo", { url: State.apiBaseUrl });
         checkHttpsMismatch();
     }
+
+    apiBaseUrlInput.value = State.apiBaseUrl;
     refreshBackendUI();
 
-    const testApiBtn = $("testApiBtn");
-    if (testApiBtn) testApiBtn.addEventListener("click", async () => {
-        setStatusPill("", "Testing…");
+    $("testApiBtn").addEventListener("click", async () => {
+        setStatusPill("", "status.testing");
         const r = await checkBackendConnection(apiBaseUrlInput.value);
-        State.apiStatus = r.status;
-        const label = STATUS_LABELS[r.status] || STATUS_LABELS.network;
-        setStatusPill(label.cls, r.message || label.text);
+        if (r.ok) setStatusPill("ok", "status.ok");
+        else setStatusPill("err", errorKey(r.code));
     });
 
-    const saveApiBtn = $("saveApiBtn");
-    if (saveApiBtn) saveApiBtn.addEventListener("click", () => {
+    $("saveApiBtn").addEventListener("click", () => {
         const norm = normalizeApiBaseUrl(apiBaseUrlInput.value);
-        if (!norm.valid) { setStatusPill("err", norm.error); return; }
+        if (!norm.valid) { setStatusPill("err", "err.invalid_url"); return; }
         State.apiBaseUrl = norm.url;
-        localStorage.setItem("raiaspace-api-url", norm.url);
+        try { localStorage.setItem("raiaspace-api-url", norm.url); } catch (e) { /* storage unavailable */ }
         apiBaseUrlInput.value = norm.url;
-        State.apiStatus = "untested";
+        setStatusPill("", "status.untested");
         refreshBackendUI();
-        toast("API base URL saved");
+        toast(t("toast.apiSaved"));
     });
 
-    const resetApiBtn = $("resetApiBtn");
-    if (resetApiBtn) resetApiBtn.addEventListener("click", () => {
+    $("resetApiBtn").addEventListener("click", () => {
         State.apiBaseUrl = DEFAULT_API_BASE_URL;
-        localStorage.setItem("raiaspace-api-url", DEFAULT_API_BASE_URL);
+        try { localStorage.setItem("raiaspace-api-url", DEFAULT_API_BASE_URL); } catch (e) { /* storage unavailable */ }
         apiBaseUrlInput.value = DEFAULT_API_BASE_URL;
-        State.apiStatus = "untested";
-        setStatusPill("", "Not tested");
+        setStatusPill("", "status.untested");
         refreshBackendUI();
-        toast("Reset to default");
+        toast(t("toast.apiReset"));
     });
 
-    const setupAccordion = $("setupAccordion");
-    const setupAccordionHead = $("setupAccordionHead");
     function toggleAccordion() {
-        if (!setupAccordion) return;
         const open = setupAccordion.classList.toggle("open");
-        if (setupAccordionHead) setupAccordionHead.setAttribute("aria-expanded", open ? "true" : "false");
+        setupAccordionHead.setAttribute("aria-expanded", open ? "true" : "false");
     }
-    if (setupAccordionHead) setupAccordionHead.addEventListener("click", toggleAccordion);
+    setupAccordionHead.addEventListener("click", toggleAccordion);
 
     /* ============ NAV / DRAWER WIRING ============ */
     const historyBtn = $("historyBtn");
-    if (historyBtn) historyBtn.addEventListener("click", () => { renderHistory(); openDrawer("historyOverlay", "historyDrawer", historyBtn); });
-    const settingsBtn = $("settingsBtn");
-    if (settingsBtn) settingsBtn.addEventListener("click", () => openDrawer("settingsOverlay", "settingsDrawer", settingsBtn));
-    const mobileHistoryLink = $("mobileHistoryLink");
-    if (mobileHistoryLink) mobileHistoryLink.addEventListener("click", () => { closeMobileDrawer(); renderHistory(); openDrawer("historyOverlay", "historyDrawer", $("mobileMenuBtn")); });
-    const mobileSettingsLink = $("mobileSettingsLink");
-    if (mobileSettingsLink) mobileSettingsLink.addEventListener("click", () => { closeMobileDrawer(); setTimeout(() => openDrawer("settingsOverlay", "settingsDrawer", settingsBtn), 220); });
-    const settingsClose = $("settingsClose");
-    if (settingsClose) settingsClose.addEventListener("click", () => closeDrawer("settingsOverlay", "settingsDrawer"));
-    const settingsOverlay = $("settingsOverlay");
-    if (settingsOverlay) settingsOverlay.addEventListener("click", () => closeDrawer("settingsOverlay", "settingsDrawer"));
-    const historyClose = $("historyClose");
-    if (historyClose) historyClose.addEventListener("click", () => closeDrawer("historyOverlay", "historyDrawer"));
-    const historyOverlay = $("historyOverlay");
-    if (historyOverlay) historyOverlay.addEventListener("click", () => closeDrawer("historyOverlay", "historyDrawer"));
+    historyBtn.addEventListener("click", () => { renderHistory(); openDrawer("historyOverlay", "historyDrawer", historyBtn); });
+    settingsBtn.addEventListener("click", () => openDrawer("settingsOverlay", "settingsDrawer", settingsBtn));
+    $("mobileHistoryLink").addEventListener("click", () => {
+        closeMobileDrawer();
+        renderHistory();
+        openDrawer("historyOverlay", "historyDrawer", $("mobileMenuBtn"));
+    });
+    $("mobileSettingsLink").addEventListener("click", () => {
+        closeMobileDrawer();
+        setTimeout(() => openDrawer("settingsOverlay", "settingsDrawer", settingsBtn), 220);
+    });
+    $("settingsClose").addEventListener("click", () => closeDrawer("settingsOverlay", "settingsDrawer"));
+    $("settingsOverlay").addEventListener("click", () => closeDrawer("settingsOverlay", "settingsDrawer"));
+    $("historyClose").addEventListener("click", () => closeDrawer("historyOverlay", "historyDrawer"));
+    $("historyOverlay").addEventListener("click", () => closeDrawer("historyOverlay", "historyDrawer"));
 
     const mobileMenuBtn = $("mobileMenuBtn");
-    function openMobileDrawer() { openDrawer("mobileOverlay", "mobileDrawer", mobileMenuBtn); applyTheme(); }
+    function openMobileDrawer() { openDrawer("mobileOverlay", "mobileDrawer", mobileMenuBtn); }
     function closeMobileDrawer() { closeDrawer("mobileOverlay", "mobileDrawer"); }
-    if (mobileMenuBtn) mobileMenuBtn.addEventListener("click", openMobileDrawer);
-    const mobileDrawerClose = $("mobileDrawerClose");
-    if (mobileDrawerClose) mobileDrawerClose.addEventListener("click", closeMobileDrawer);
-    const mobileOverlay = $("mobileOverlay");
-    if (mobileOverlay) mobileOverlay.addEventListener("click", closeMobileDrawer);
+    mobileMenuBtn.addEventListener("click", openMobileDrawer);
+    $("mobileDrawerClose").addEventListener("click", closeMobileDrawer);
+    $("mobileOverlay").addEventListener("click", closeMobileDrawer);
 
     /* ============ NAV MORE DROPDOWN ============ */
-    const navMoreBtn = $("navMoreBtn");
-    const navMoreMenu = $("navMoreMenu");
-
     function openNavMore() {
-        if (!navMoreMenu || !navMoreBtn) return;
         navMoreMenu.hidden = false;
         navMoreMenu.classList.add("open");
         navMoreBtn.setAttribute("aria-expanded", "true");
@@ -561,27 +494,27 @@
         if (f) f.focus();
     }
     function closeNavMore(returnFocus) {
-        if (!navMoreMenu || !navMoreBtn) return;
         navMoreMenu.hidden = true;
         navMoreMenu.classList.remove("open");
         navMoreBtn.setAttribute("aria-expanded", "false");
         if (returnFocus) navMoreBtn.focus();
     }
-    if (navMoreBtn && navMoreMenu) {
-        navMoreBtn.addEventListener("click", e => { e.stopPropagation(); navMoreMenu.hidden ? openNavMore() : closeNavMore(false); });
-        document.addEventListener("click", e => { if (!navMoreBtn.contains(e.target) && !navMoreMenu.contains(e.target)) closeNavMore(false); });
-        navMoreMenu.addEventListener("keydown", e => {
-            const items = Array.from(navMoreMenu.querySelectorAll(".menu-item"));
-            const i = items.indexOf(document.activeElement);
-            if (e.key === "Escape") { e.preventDefault(); closeNavMore(true); }
-            else if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length].focus(); }
-            else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
-        });
-    }
+    navMoreBtn.addEventListener("click", e => {
+        e.stopPropagation();
+        if (navMoreMenu.hidden) openNavMore(); else closeNavMore(false);
+    });
+    document.addEventListener("click", e => {
+        if (!navMoreBtn.contains(e.target) && !navMoreMenu.contains(e.target)) closeNavMore(false);
+    });
+    navMoreMenu.addEventListener("keydown", e => {
+        const items = Array.from(navMoreMenu.querySelectorAll(".menu-item"));
+        const i = items.indexOf(document.activeElement);
+        if (e.key === "Escape") { e.preventDefault(); closeNavMore(true); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+    });
 
     /* ============ MODE NAV ============ */
-    const MORE_MODE_IDS = ["maps", "shopping", "academic", "social", "files"];
-
     function goToModeFromNav(modeId) {
         setMode(modeId);
         closeNavMore(false);
@@ -591,35 +524,25 @@
             homeView.classList.remove("home-hidden");
         }
         window.scrollTo({ top: 0, behavior: State.reducedMotion ? "auto" : "smooth" });
-        setTimeout(() => searchInput && searchInput.focus(), 100);
+        setTimeout(() => searchInput.focus(), 100);
     }
     document.querySelectorAll("[data-nav-mode]").forEach(btn => {
         btn.addEventListener("click", () => goToModeFromNav(btn.dataset.navMode));
     });
 
-    /* ============ MOBILE MORE ACCORDION ============ */
     const mobileMoreTrigger = $("mobileMoreTrigger");
     const mobileMorePanel = $("mobileMorePanel");
-    if (mobileMoreTrigger && mobileMorePanel) {
-        mobileMoreTrigger.addEventListener("click", () => {
-            const isOpen = mobileMoreTrigger.getAttribute("aria-expanded") === "true";
-            mobileMoreTrigger.setAttribute("aria-expanded", String(!isOpen));
-            mobileMorePanel.hidden = isOpen;
-        });
-    }
-
-    /* ============ SIGN IN ============ */
-    const signinBtnDesktop = $("signinBtnDesktop");
-    if (signinBtnDesktop) signinBtnDesktop.addEventListener("click", () => toast("Sign in isn't available yet"));
-    const signinBtnMobile = $("signinBtnMobile");
-    if (signinBtnMobile) signinBtnMobile.addEventListener("click", () => { closeMobileDrawer(); toast("Sign in isn't available yet"); });
+    mobileMoreTrigger.addEventListener("click", () => {
+        const isOpen = mobileMoreTrigger.getAttribute("aria-expanded") === "true";
+        mobileMoreTrigger.setAttribute("aria-expanded", String(!isOpen));
+        mobileMorePanel.hidden = isOpen;
+    });
 
     /* ============ HISTORY ============ */
     function renderHistory() {
         const list = $("historyList");
-        if (!list) return;
         if (!State.history.length) {
-            list.innerHTML = '<div class="empty-state">' + ICONS.clock + "<div>Your recent searches will appear here.</div></div>";
+            list.innerHTML = '<div class="empty-state">' + ICONS.clock + "<div>" + escapeHTML(t("history.empty")) + "</div></div>";
             return;
         }
         list.innerHTML = State.history.slice().reverse().map((h, idx) => {
@@ -627,14 +550,13 @@
             return '<div class="history-item">' +
                 '<div class="h-icon">' + (ICONS[h.mode] || ICONS.web) + "</div>" +
                 '<div class="h-main"><div class="h-query">' + escapeHTML(h.query) + '</div><div class="h-meta">' +
-                capitalize(h.mode) + " · " + timeAgo(h.time) + "</div></div>" +
-                '<button class="icon-btn h-remove" aria-label="Remove this search" data-remove-idx="' + realIdx + '">' + ICONS.close + "</button>" +
+                escapeHTML(t("mode." + h.mode)) + " · " + escapeHTML(timeAgo(h.time)) + "</div></div>" +
+                '<button type="button" class="icon-btn h-remove" aria-label="' + escapeAttr(t("aria.removeSearch")) + '" data-remove-idx="' + realIdx + '">' + ICONS.close + "</button>" +
                 "</div>";
         }).join("");
         list.querySelectorAll("[data-remove-idx]").forEach(btn => {
             btn.addEventListener("click", () => {
-                const idx = parseInt(btn.dataset.removeIdx, 10);
-                State.history.splice(idx, 1);
+                State.history.splice(parseInt(btn.dataset.removeIdx, 10), 1);
                 Store.set("rs_history", State.history);
                 renderHistory();
             });
@@ -645,132 +567,125 @@
         State.history = [];
         Store.set("rs_history", []);
         renderHistory();
-        toast("Search history cleared");
+        toast(t("toast.historyCleared"));
     }
-    const clearHistoryFromSettings = $("clearHistoryFromSettings");
-    if (clearHistoryFromSettings) clearHistoryFromSettings.addEventListener("click", clearHistory);
-    const clearAllHistory = $("clearAllHistory");
-    if (clearAllHistory) clearAllHistory.addEventListener("click", clearHistory);
+    $("clearHistoryFromSettings").addEventListener("click", clearHistory);
+    $("clearAllHistory").addEventListener("click", clearHistory);
 
     /* ============ MODES ROW ============ */
-    if (modesRow) {
+    function renderModes() {
         modesRow.innerHTML = MODES.map(m =>
-            '<button type="button" class="mode-btn" role="tab" aria-selected="' + (m.id === State.mode) + '" data-mode="' + m.id + '" data-tooltip="' + escapeAttr(m.desc) + '">' + ICONS[m.icon] + "<span>" + m.label + "</span></button>"
+            '<button type="button" class="mode-btn" role="tab" aria-selected="' + (m.id === State.mode) + '" data-mode="' + m.id +
+            '" data-tooltip="' + escapeAttr(t("mode.desc." + m.id)) + '">' + ICONS[m.icon] +
+            "<span>" + escapeHTML(t("mode." + m.id)) + "</span></button>"
         ).join("");
     }
-    const modeDesc = $("modeDesc");
-    if (modeDesc) modeDesc.textContent = MODES.find(m => m.id === State.mode).desc;
-    if (searchInput) searchInput.placeholder = PLACEHOLDERS[State.mode];
 
-    if (modesRow) {
-        modesRow.addEventListener("click", e => {
-            const btn = e.target.closest(".mode-btn");
-            if (!btn) return;
-            setMode(btn.dataset.mode);
-        });
-        modesRow.addEventListener("keydown", e => {
-            const tabs = Array.from(modesRow.querySelectorAll(".mode-btn"));
-            const i = tabs.indexOf(document.activeElement);
-            if (i < 0) return;
-            if (e.key === "ArrowRight") { e.preventDefault(); tabs[(i + 1) % tabs.length].focus(); }
-            if (e.key === "ArrowLeft") { e.preventDefault(); tabs[(i - 1 + tabs.length) % tabs.length].focus(); }
-        });
+    function updateModeText() {
+        modeDesc.textContent = t("mode.desc." + State.mode);
+        searchInput.placeholder = t("ph." + State.mode);
     }
 
     function setMode(modeId) {
         State.mode = modeId;
-        if (modesRow) modesRow.querySelectorAll(".mode-btn").forEach(b => b.setAttribute("aria-selected", b.dataset.mode === modeId ? "true" : "false"));
-        const m = MODES.find(x => x.id === modeId);
-        if (m && modeDesc) modeDesc.textContent = m.desc;
-        if (searchInput) searchInput.placeholder = PLACEHOLDERS[modeId];
+        modesRow.querySelectorAll(".mode-btn").forEach(b => b.setAttribute("aria-selected", b.dataset.mode === modeId ? "true" : "false"));
         document.querySelectorAll("[data-nav-mode]").forEach(el => {
             if (el.dataset.navMode === modeId) el.setAttribute("aria-current", "page");
             else el.removeAttribute("aria-current");
         });
-        if (navMoreBtn) navMoreBtn.classList.toggle("has-active", MORE_MODE_IDS.includes(modeId));
+        navMoreBtn.classList.toggle("has-active", MORE_MODE_IDS.includes(modeId));
+        updateModeText();
     }
 
-    /* ============ TRENDING / FEATURES ============ */
-    const trendGrid = $("trendGrid");
-    if (trendGrid) {
-        trendGrid.innerHTML = TRENDING.map((t, i) =>
-            '<button type="button" class="trend-card" data-query="' + escapeAttr(t.title) + '">' +
+    modesRow.addEventListener("click", e => {
+        const btn = e.target.closest(".mode-btn");
+        if (btn) setMode(btn.dataset.mode);
+    });
+    modesRow.addEventListener("keydown", e => {
+        const tabs = Array.from(modesRow.querySelectorAll(".mode-btn"));
+        const i = tabs.indexOf(document.activeElement);
+        if (i < 0) return;
+        if (e.key === "ArrowRight") { e.preventDefault(); tabs[(i + 1) % tabs.length].focus(); }
+        if (e.key === "ArrowLeft") { e.preventDefault(); tabs[(i - 1 + tabs.length) % tabs.length].focus(); }
+    });
+
+    /* ============ IDEAS / FEATURES ============ */
+    function renderIdeas() {
+        trendGrid.innerHTML = window.RaiaI18n.list("ideas.items").map((item, i) =>
+            '<button type="button" class="trend-card" data-query="' + escapeAttr(item.title) + '">' +
             '<span class="trend-num">' + String(i + 1).padStart(2, "0") + "</span>" +
-            '<div class="trend-main">' +
-            '<div class="trend-title">' + escapeHTML(t.title) + "</div>" +
-            '<div class="trend-cat">' + escapeHTML(t.category) + "</div>" +
-            "</div>" +
+            '<span class="trend-main">' +
+            '<span class="trend-title">' + escapeHTML(item.title) + "</span>" +
+            '<span class="trend-cat">' + escapeHTML(item.category) + "</span>" +
+            "</span>" +
             '<span class="trend-arrow">' + ICONS.trend + "</span>" +
             "</button>"
         ).join("");
-        trendGrid.addEventListener("click", e => {
-            const card = e.target.closest(".trend-card");
-            if (card) runSearch(card.dataset.query);
-        });
     }
+    trendGrid.addEventListener("click", e => {
+        const card = e.target.closest(".trend-card");
+        if (card) runSearch(card.dataset.query);
+    });
 
-    const featureGrid = $("featureGrid");
-    if (featureGrid) {
+    function renderFeatures() {
         featureGrid.innerHTML = FEATURES.map(f =>
-            '<article class="feature-card"><div class="feature-icon">' + ICONS[f.icon] + "</div><h3>" + escapeHTML(f.title) + "</h3><p>" + escapeHTML(f.desc) + "</p></article>"
+            '<article class="feature-card"><div class="feature-icon">' + ICONS[f.icon] + "</div>" +
+            "<h3>" + escapeHTML(t(f.key + ".title")) + "</h3>" +
+            "<p>" + escapeHTML(t(f.key + ".desc")) + "</p></article>"
         ).join("");
     }
 
     /* ============ SEARCH INPUT ============ */
     function autoResize() {
-        if (!searchInput) return;
         searchInput.style.height = "auto";
         searchInput.style.height = Math.min(searchInput.scrollHeight, 160) + "px";
     }
     function updateSubmitState() {
-        if (!searchInput || !submitBtn || !clearBtn) return;
         const has = searchInput.value.trim().length > 0;
         submitBtn.disabled = !has;
         clearBtn.classList.toggle("show", has);
     }
 
-    if (searchInput) {
-        searchInput.addEventListener("input", () => {
-            autoResize();
-            updateSubmitState();
-            if (validationMsg) validationMsg.textContent = "";
-            if (State.suggestionsEnabled) renderAutocomplete(searchInput.value);
-            else closeAutocomplete();
-        });
-        searchInput.addEventListener("focus", () => {
-            if (searchBox) searchBox.classList.add("focused");
-            if (State.suggestionsEnabled) renderAutocomplete(searchInput.value);
-        });
-        searchInput.addEventListener("blur", () => { if (searchBox) searchBox.classList.remove("focused"); });
-        searchInput.addEventListener("keydown", e => {
-            if (e.key === "Enter" && !e.shiftKey) {
+    searchInput.addEventListener("input", () => {
+        autoResize();
+        updateSubmitState();
+        validationMsg.textContent = "";
+        if (State.suggestionsEnabled) renderAutocomplete(searchInput.value);
+        else closeAutocomplete();
+    });
+    searchInput.addEventListener("focus", () => {
+        searchBox.classList.add("focused");
+        if (State.suggestionsEnabled) renderAutocomplete(searchInput.value);
+    });
+    searchInput.addEventListener("blur", () => searchBox.classList.remove("focused"));
+    searchInput.addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            const active = autocomplete.querySelector(".ac-item.active");
+            if (active && autocomplete.classList.contains("open")) { active.click(); return; }
+            submitSearch();
+        } else if (e.key === "Escape") {
+            if (autocomplete.classList.contains("open")) closeAutocomplete();
+            else searchInput.blur();
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            if (autocomplete.classList.contains("open")) {
                 e.preventDefault();
-                const active = autocomplete.querySelector(".ac-item.active");
-                if (active && autocomplete.classList.contains("open")) { active.click(); return; }
-                submitSearch();
-            } else if (e.key === "Escape") {
-                if (autocomplete.classList.contains("open")) closeAutocomplete();
-                else searchInput.blur();
-            } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                if (autocomplete.classList.contains("open")) {
-                    e.preventDefault();
-                    navigateAutocomplete(e.key === "ArrowDown" ? 1 : -1);
-                }
+                navigateAutocomplete(e.key === "ArrowDown" ? 1 : -1);
             }
-        });
-    }
-    if (clearBtn) clearBtn.addEventListener("click", () => {
+        }
+    });
+    clearBtn.addEventListener("click", () => {
         searchInput.value = "";
         autoResize();
         updateSubmitState();
         closeAutocomplete();
         searchInput.focus();
     });
-    if (searchForm) searchForm.addEventListener("submit", e => { e.preventDefault(); submitSearch(); });
+    searchForm.addEventListener("submit", e => { e.preventDefault(); submitSearch(); });
 
     function submitSearch() {
         const q = searchInput.value.trim();
-        if (!q) { if (validationMsg) validationMsg.textContent = "Please enter a search term before submitting."; return; }
+        if (!q) { validationMsg.textContent = t("validation.empty"); return; }
         runSearch(q);
     }
 
@@ -781,39 +696,39 @@
     /* ============ AUTOCOMPLETE ============ */
     let acItems = [];
     function renderAutocomplete(query) {
-        if (!autocomplete) return;
         const q = query.trim().toLowerCase();
         const groups = [];
         if (q.length > 0) {
-            const matches = SUGGESTION_POOL.filter(s => s.toLowerCase().includes(q)).slice(0, 5);
-            if (matches.length) groups.push({ label: "Suggestions", items: matches.map(m => ({ text: m, icon: "search", type: "suggestion" })) });
+            const matches = window.RaiaI18n.list("suggestions").filter(s => s.toLowerCase().includes(q)).slice(0, 5);
+            if (matches.length) groups.push({ label: t("ac.suggestions"), items: matches.map(m => ({ text: m, icon: "search" })) });
         }
-        const recent = State.history.filter(h => q.length === 0 || h.query.toLowerCase().includes(q)).slice(-5).reverse();
-        if (recent.length) groups.push({ label: "Recent searches", items: recent.map(h => ({ text: h.query, icon: "clock", type: "recent" })) });
-        const trending = TRENDING.filter(t => q.length === 0 || t.title.toLowerCase().includes(q)).slice(0, 4);
-        if (trending.length) groups.push({ label: "Trending", items: trending.map(t => ({ text: t.title, icon: "trend", category: t.category, type: "trending" })) });
+        const recent = State.history.filter(h => q.length === 0 || h.query.toLowerCase().includes(q)).slice(-10).reverse();
+        if (recent.length) groups.push({ label: t("ac.recent"), items: recent.map(h => ({ text: h.query, icon: "clock", removable: true })) });
+        const ideas = window.RaiaI18n.list("ideas.items").filter(i => q.length === 0 || i.title.toLowerCase().includes(q));
+        if (ideas.length) groups.push({ label: t("ac.ideas"), items: ideas.map(i => ({ text: i.title, icon: "trend", category: i.category })) });
 
         if (!groups.length) {
-            autocomplete.innerHTML = '<div class="empty-state" style="padding:20px;">No suggestions found.</div>';
+            autocomplete.innerHTML = '<div class="ac-list"><div class="empty-state ac-empty">' + escapeHTML(t("ac.none")) + "</div></div>";
             autocomplete.classList.add("open");
             acItems = [];
             return;
         }
+
         let html = "";
         acItems = [];
         groups.forEach(g => {
-            html += '<div class="ac-group-label">' + g.label + "</div>";
+            html += '<div class="ac-group-label">' + escapeHTML(g.label) + "</div>";
             g.items.forEach(item => {
                 const idx = acItems.length;
                 acItems.push(item);
                 html += '<div class="ac-item" role="option" data-idx="' + idx + '">' + ICONS[item.icon] +
                     '<span class="ac-text">' + highlightMatch(item.text, q) + "</span>" +
                     (item.category ? '<span class="ac-category">' + escapeHTML(item.category) + "</span>" : "") +
-                    (item.type === "recent" ? '<button class="ac-remove" aria-label="Remove" data-remove-query="' + escapeAttr(item.text) + '">' + ICONS.close + "</button>" : "") +
+                    (item.removable ? '<button type="button" class="ac-remove" aria-label="' + escapeAttr(t("ac.remove")) + '" data-remove-query="' + escapeAttr(item.text) + '">' + ICONS.close + "</button>" : "") +
                     "</div>";
             });
         });
-        autocomplete.innerHTML = html;
+        autocomplete.innerHTML = '<div class="ac-list" role="presentation">' + html + "</div>";
         autocomplete.classList.add("open");
         autocomplete.querySelectorAll(".ac-item").forEach(el => {
             el.addEventListener("click", ev => {
@@ -833,14 +748,15 @@
             });
         });
     }
+
     function highlightMatch(text, q) {
         if (!q) return escapeHTML(text);
         const idx = text.toLowerCase().indexOf(q);
         if (idx === -1) return escapeHTML(text);
         return escapeHTML(text.slice(0, idx)) + "<mark>" + escapeHTML(text.slice(idx, idx + q.length)) + "</mark>" + escapeHTML(text.slice(idx + q.length));
     }
+
     function navigateAutocomplete(dir) {
-        if (!autocomplete) return;
         const items = Array.from(autocomplete.querySelectorAll(".ac-item"));
         if (!items.length) return;
         let cur = items.findIndex(i => i.classList.contains("active"));
@@ -849,51 +765,61 @@
         items[cur].classList.add("active");
         items[cur].scrollIntoView({ block: "nearest" });
     }
-    function closeAutocomplete() { if (autocomplete) autocomplete.classList.remove("open"); }
+
+    function closeAutocomplete() { autocomplete.classList.remove("open"); }
 
     /* ============ FILTERS ============ */
     const filtersToggleBtn = $("filtersToggleBtn");
     const filtersPanel = $("filtersPanel");
-    if (filtersToggleBtn && filtersPanel) {
-        filtersToggleBtn.addEventListener("click", () => {
-            const open = filtersPanel.classList.toggle("open");
-            filtersToggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
-        });
-    }
-    const FILTER_IDS = ["fDate", "fLang", "fRegion", "fSafe", "fFileType", "fDomain", "fExclude", "fExact"];
-    const applyFiltersBtn = $("applyFiltersBtn");
-    if (applyFiltersBtn) applyFiltersBtn.addEventListener("click", () => {
-        let count = 0;
-        const f = {};
-        FILTER_IDS.forEach(id => {
-            const el = $(id);
-            if (!el) return;
-            const val = el.value.trim();
-            f[id] = val;
-            const isDefault = (el.tagName === "SELECT" && el.selectedIndex === 0) || (el.tagName === "INPUT" && val === "");
-            if (!isDefault) count++;
-        });
-        State.filters = f;
-        State.activeFilterCount = count;
-        const badge = $("filterCount");
-        if (badge) {
-            badge.hidden = count === 0;
-            badge.textContent = count;
-        }
-        toast(count ? count + " filter" + (count > 1 ? "s" : "") + " applied" : "Filters reset");
+    const filterCount = $("filterCount");
+
+    filtersToggleBtn.addEventListener("click", () => {
+        const open = filtersPanel.classList.toggle("open");
+        filtersToggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
     });
-    const resetFiltersBtn = $("resetFiltersBtn");
-    if (resetFiltersBtn) resetFiltersBtn.addEventListener("click", () => {
-        FILTER_IDS.forEach(id => {
+
+    function setFilterBadge(count) {
+        filterCount.hidden = count === 0;
+        filterCount.textContent = String(count);
+    }
+
+    // The label is read from the current option text, so it follows the interface language.
+    function filterLabel(id, value) {
+        const el = $(id);
+        if (!el) return value;
+        if (el.tagName === "SELECT") {
+            const opt = Array.from(el.options).find(o => o.value === value);
+            return opt ? opt.text : value;
+        }
+        return value;
+    }
+
+    $("applyFiltersBtn").addEventListener("click", () => {
+        const values = {};
+        let count = 0;
+        FILTER_SELECTS.forEach(id => {
             const el = $(id);
-            if (!el) return;
-            if (el.tagName === "SELECT") el.selectedIndex = 0;
-            else el.value = "";
+            values[id] = el.value;
+            if (el.value !== FILTER_DEFAULTS[id]) count++;
+        });
+        FILTER_INPUTS.forEach(id => {
+            values[id] = $(id).value.trim();
+            if (values[id]) count++;
+        });
+        State.filters = values;
+        State.activeFilterCount = count;
+        setFilterBadge(count);
+        toast(count ? t("filters.applied", { n: count }) : t("filters.cleared"));
+    });
+
+    $("resetFiltersBtn").addEventListener("click", () => {
+        Object.keys(FILTER_DEFAULTS).forEach(id => {
+            const el = $(id);
+            if (el) el.value = FILTER_DEFAULTS[id];
         });
         State.filters = {};
         State.activeFilterCount = 0;
-        const badge = $("filterCount");
-        if (badge) badge.hidden = true;
+        setFilterBadge(0);
     });
 
     /* ============ SEARCH / RESULTS ============ */
@@ -908,10 +834,9 @@
         lastSubmit = now;
 
         closeAutocomplete();
-        if (searchInput) searchInput.value = query;
+        searchInput.value = query;
         State.lastQuery = query;
         State.currentPage = 1;
-        State.activeTab = "All";
 
         if (State.saveHistory) {
             State.history.push({ query, mode: State.mode, time: Date.now() });
@@ -923,20 +848,19 @@
         resultsView.classList.add("active");
         window.scrollTo({ top: 0, behavior: State.reducedMotion ? "auto" : "smooth" });
 
-        const qText = $("resultsQueryText");
-        const mTag = $("resultsModeTag");
-        if (qText) qText.textContent = query;
-        if (mTag) mTag.textContent = MODES.find(m => m.id === State.mode).label;
+        $("resultsQueryText").textContent = query;
+        $("resultsModeTag").textContent = t("mode." + State.mode);
         renderResultsFilterChips();
-        renderResultTabs();
         loadResults(query, State.currentPage);
     }
 
     function loadResults(query, page) {
-        if (submitBtn) { submitBtn.classList.add("loading"); submitBtn.disabled = true; }
+        submitBtn.classList.add("loading");
+        submitBtn.disabled = true;
         resultsContent.innerHTML = skeletonHTML();
         renderLiveResults(query, page).finally(() => {
-            if (submitBtn) { submitBtn.classList.remove("loading"); updateSubmitState(); }
+            submitBtn.classList.remove("loading");
+            updateSubmitState();
         });
     }
 
@@ -950,69 +874,97 @@
 
     function renderResultsFilterChips() {
         const wrap = $("resultsFilterChips");
-        if (!wrap) return;
-        const active = Object.entries(State.filters).filter(([k, v]) => v && v !== "Any time" && v !== "Any language" && v !== "Any region" && v !== "Moderate" && v !== "Any type");
-        wrap.innerHTML = active.map(([k, v]) =>
-            '<span class="results-filter-chip">' + escapeHTML(v) + '<button aria-label="Remove filter" data-filter-key="' + k + '">' + ICONS.close + "</button></span>"
+        const active = Object.keys(FILTER_DEFAULTS).filter(id => {
+            const value = State.filters[id];
+            return value !== undefined && value !== "" && value !== FILTER_DEFAULTS[id];
+        });
+        wrap.innerHTML = active.map(id =>
+            '<span class="results-filter-chip">' + escapeHTML(filterLabel(id, State.filters[id])) +
+            '<button type="button" aria-label="' + escapeAttr(t("aria.removeFilter")) + '" data-filter-key="' + id + '">' + ICONS.close + "</button></span>"
         ).join("");
         wrap.querySelectorAll("button").forEach(b => {
             b.addEventListener("click", () => {
-                delete State.filters[b.dataset.filterKey];
+                const id = b.dataset.filterKey;
+                State.filters[id] = FILTER_DEFAULTS[id];
+                const el = $(id);
+                if (el) el.value = FILTER_DEFAULTS[id];
                 State.activeFilterCount = Math.max(0, State.activeFilterCount - 1);
+                setFilterBadge(State.activeFilterCount);
                 renderResultsFilterChips();
                 loadResults(State.lastQuery, State.currentPage);
             });
         });
     }
 
-    function renderResultTabs() {
-        const wrap = $("resultTabs");
-        if (!wrap) return;
-        wrap.innerHTML = RESULT_TABS.map(t =>
-            '<button class="result-tab" role="tab" aria-selected="' + (t === State.activeTab) + '" data-tab="' + t + '">' + t + "</button>"
-        ).join("");
-        wrap.querySelectorAll(".result-tab").forEach(btn => {
-            btn.addEventListener("click", () => {
-                State.activeTab = btn.dataset.tab;
-                wrap.querySelectorAll(".result-tab").forEach(b => b.setAttribute("aria-selected", b === btn ? "true" : "false"));
-                State.currentPage = 1;
-                loadResults(State.lastQuery, State.currentPage);
-            });
-        });
+    function poweredByBadge() {
+        return '<span class="powered-by">' + ICONS.shield + "<span>" + escapeHTML(t("results.poweredBy")) + "</span></span>";
     }
 
-    function poweredByBadge() {
-        return '<span class="powered-by">' + ICONS.shield + "<span>Powered by SearXNG</span></span>";
-    }
     function metaStripHTML(count, elapsedMs) {
         const parts = [];
-        if (typeof count === "number") parts.push("<span>" + count.toLocaleString() + " results</span>");
-        if (typeof elapsedMs === "number") parts.push("<span>" + (elapsedMs / 1000).toFixed(2) + "s</span>");
+        if (typeof count === "number" && count > 0) parts.push("<span>" + escapeHTML(t("results.count", { n: count.toLocaleString(numberLocale()) })) + "</span>");
+        if (typeof elapsedMs === "number") parts.push("<span>" + escapeHTML(t("results.time", { s: (elapsedMs / 1000).toFixed(2) })) + "</span>");
         return parts.length ? '<div class="results-meta-strip">' + parts.join("") + "</div>" : "";
     }
-    function emptyStateHTML() { return '<div class="results-empty">' + ICONS.search + "<h3>No results</h3><p>No results were returned for this query.</p></div>"; }
+
+    function noticeHTML(message) {
+        return '<div class="notice-banner" role="note">' + ICONS.warn + "<span>" + escapeHTML(message) + "</span></div>";
+    }
+
+    function emptyStateHTML() {
+        return '<div class="results-empty">' + ICONS.search + "<h3>" + escapeHTML(t("results.noneTitle")) + "</h3><p>" + escapeHTML(t("results.noneText")) + "</p></div>";
+    }
+
     function relatedSearchesHTML(suggestions) {
         if (!suggestions || !suggestions.length) return "";
-        return '<div class="related-searches"><h3>Related searches</h3><div class="related-chips">' +
-            suggestions.map(s => '<button class="followup-chip" data-followup="' + escapeAttr(s) + '">' + escapeHTML(s) + "</button>").join("") + "</div></div>";
+        return '<div class="related-searches"><h3>' + escapeHTML(t("results.related")) + '</h3><div class="related-chips">' +
+            suggestions.map(s => '<button type="button" class="followup-chip" data-followup="' + escapeAttr(s) + '">' + escapeHTML(s) + "</button>").join("") +
+            "</div></div>";
     }
-    function paginationHTML(page, hasResults, hasMore) {
+
+    function paginationHTML(page) {
         return '<div class="pagination-row">' +
-            '<button class="page-btn" id="pagePrevBtn" type="button" ' + (page <= 1 ? "disabled" : "") + ">" + ICONS.arrowLeft + "<span>Previous</span></button>" +
-            '<span class="page-indicator">Page ' + page + "</span>" +
-            '<button class="page-btn" id="pageNextBtn" type="button" ' + (!hasResults || !hasMore ? "disabled" : "") + "><span>Next</span>" + ICONS.arrow + "</button></div>";
+            '<button type="button" class="page-btn" id="pagePrevBtn" ' + (page <= 1 ? "disabled" : "") + ">" + ICONS.arrowLeft + "<span>" + escapeHTML(t("pager.prev")) + "</span></button>" +
+            '<span class="page-indicator">' + escapeHTML(t("results.pageLabel", { n: page })) + "</span>" +
+            '<button type="button" class="page-btn" id="pageNextBtn"><span>' + escapeHTML(t("pager.next")) + "</span>" + ICONS.arrow + "</button></div>";
     }
-    function errorScreenHTML(errorType, message, technical) {
-        return '<div class="error-screen">' +
+
+    function errorScreenHTML(message, technical) {
+        return '<div class="error-screen" role="alert">' +
             '<div class="err-icon">' + ICONS.warn + "</div>" +
-            "<h3>We hit a snag</h3>" +
+            "<h3>" + escapeHTML(t("error.title")) + "</h3>" +
             "<p>" + escapeHTML(message) + "</p>" +
             '<div class="modal-btn-row">' +
-            '<button class="btn btn-ghost" id="errSettingsBtn" type="button">Open settings</button>' +
-            '<button class="btn btn-primary" id="errRetryBtn" type="button">Retry</button>' +
+            '<button type="button" class="btn btn-ghost" id="errSettingsBtn">' + escapeHTML(t("error.openSettings")) + "</button>" +
+            '<button type="button" class="btn btn-primary" id="errRetryBtn">' + escapeHTML(t("error.retry")) + "</button>" +
             "</div>" +
-            (technical ? '<button class="error-tech-toggle" id="errTechToggle" type="button">Show technical detail</button><div class="error-tech-detail" id="errTechDetail">' + escapeHTML(technical) + "</div>" : "") +
+            (technical ? '<button type="button" class="error-tech-toggle" id="errTechToggle">' + escapeHTML(t("error.showDetail")) + '</button><div class="error-tech-detail" id="errTechDetail">' + escapeHTML(technical) + "</div>" : "") +
             "</div>";
+    }
+
+    function aiSummaryHTML(query, results) {
+        const snippets = results.slice(0, 4).map(r => r.snippet).filter(Boolean);
+        const summary = snippets.join(" ").replace(/([.!?])\s+/g, "$1|").split("|").slice(0, 4).join(" ");
+        return '<section class="ai-answer-box" aria-label="' + escapeAttr(t("mode.ai")) + '">' +
+            '<span class="ai-label">' + ICONS.sparkle + "<span>" + escapeHTML(t("mode.ai")) + "</span></span>" +
+            "<h2>" + escapeHTML(query) + "</h2>" +
+            '<p class="ai-disclaimer">' + escapeHTML(t("ai.disclaimer")) + "</p>" +
+            '<p class="ai-answer-text">' + escapeHTML(summary || t("ai.noText")) + "</p>" +
+            '<h3 class="ai-sources-title">' + escapeHTML(t("ai.sources")) + "</h3>" +
+            '<div class="ai-sources">' + results.slice(0, 4).map(r =>
+                '<a class="ai-source-card" href="' + escapeAttr(r.url) + '" target="_blank" rel="noopener noreferrer">' +
+                '<span class="src-title">' + escapeHTML(r.title || r.domain) + "</span>" +
+                '<span class="src-domain">' + escapeHTML(r.domain) + "</span></a>"
+            ).join("") + "</div>" +
+            promoInlineHTML() +
+            "</section>";
+    }
+
+    function promoInlineHTML() {
+        return '<div class="promo-inline">' +
+            "<span>" + escapeHTML(t("promo.text")) + "</span>" +
+            '<a class="btn btn-primary" href="https://hajir.is-a.dev/raia-ai" target="_blank" rel="noopener noreferrer" aria-label="' + escapeAttr(t("promo.aria")) + '">' +
+            escapeHTML(t("promo.button")) + ICONS.external + "</a></div>";
     }
 
     function resultCardHTML(r, query) {
@@ -1022,102 +974,39 @@
             '<div class="result-top">' +
             '<span class="result-favicon">' + ICONS.web + "</span>" +
             '<span class="result-domain">' + escapeHTML(r.domain || "") + "</span>" +
-            (r.engine ? '<span class="result-domain" style="opacity:0.7;">· ' + escapeHTML(r.engine) + "</span>" : "") +
+            (r.engine ? '<span class="result-engine">· ' + escapeHTML(r.engine) + "</span>" : "") +
             "</div>" +
-            '<a class="result-title" href="' + escapeAttr(r.url) + '" target="_blank" rel="noopener noreferrer">' + escapeHTML(r.title) + "</a>" +
+            '<a class="result-title" href="' + escapeAttr(r.url) + '" target="_blank" rel="noopener noreferrer">' + escapeHTML(r.title || r.url) + "</a>" +
             '<p class="result-snippet">' + escapeHTML(r.snippet || "") + "</p>" +
-            '<div class="result-meta">' + escapeHTML(r.url || "") + (r.meta ? " · " + escapeHTML(r.meta) : "") + "</div>" +
+            '<div class="result-meta">' + escapeHTML(r.url) + "</div>" +
             '<div class="result-actions">' +
-            '<button class="icon-btn' + (isBm ? " active" : "") + '" data-action="bookmark" data-key="' + escapeAttr(bmKey) + '" aria-label="Bookmark" data-tooltip="Bookmark">' + ICONS.bookmark + "</button>" +
-            '<button class="icon-btn" data-action="copy" data-url="' + escapeAttr(r.url) + '" aria-label="Copy link" data-tooltip="Copy link">' + ICONS.copy + "</button>" +
-            '<button class="icon-btn" data-action="share" data-title="' + escapeAttr(r.title) + '" data-url="' + escapeAttr(r.url) + '" aria-label="Share" data-tooltip="Share">' + ICONS.share + "</button>" +
-            '<button class="icon-btn" data-action="open" data-url="' + escapeAttr(r.url) + '" aria-label="Open in new tab" data-tooltip="Open in new tab">' + ICONS.external + "</button>" +
+            '<button type="button" class="icon-btn' + (isBm ? " active" : "") + '" data-action="bookmark" data-key="' + escapeAttr(bmKey) + '" aria-label="' + escapeAttr(t("aria.bookmark")) + '" data-tooltip="' + escapeAttr(t("tip.bookmark")) + '">' + ICONS.bookmark + "</button>" +
+            '<button type="button" class="icon-btn" data-action="copy" data-url="' + escapeAttr(r.url) + '" aria-label="' + escapeAttr(t("aria.copyLink")) + '" data-tooltip="' + escapeAttr(t("tip.copy")) + '">' + ICONS.copy + "</button>" +
+            '<button type="button" class="icon-btn" data-action="share" data-title="' + escapeAttr(r.title) + '" data-url="' + escapeAttr(r.url) + '" aria-label="' + escapeAttr(t("aria.share")) + '" data-tooltip="' + escapeAttr(t("tip.share")) + '">' + ICONS.share + "</button>" +
+            '<button type="button" class="icon-btn" data-action="open" data-url="' + escapeAttr(r.url) + '" aria-label="' + escapeAttr(t("aria.openNewTab")) + '" data-tooltip="' + escapeAttr(t("tip.open")) + '">' + ICONS.external + "</button>" +
             "</div></article>";
-    }
-
-    async function renderLiveResults(query, page) {
-        const result = await searchWithBackend(query, State.filters, State.mode, page);
-
-        if (!result.ok) {
-            if (result.errorType === "cancelled") return;
-            resultsContent.innerHTML = errorScreenHTML(result.errorType, result.message, result.technical);
-            wireResultActions();
-            return;
-        }
-
-        const payload = result.data;
-        const normalized = payload.results || [];
-        const suggestions = payload.suggestions || [];
-
-        let html = poweredByBadge();
-        html += metaStripHTML(
-            typeof payload.number_of_results === "number" ? payload.number_of_results : normalized.length,
-            result.elapsedMs
-        );
-
-        if (!normalized.length) {
-            html += emptyStateHTML();
-            resultsContent.innerHTML = html;
-            wireResultActions();
-            return;
-        }
-
-        if (State.mode === "ai" || State.activeTab === "AI Overview") {
-            html += sourceBasedPreviewHTML(query, normalized);
-        }
-
-        if (State.mode === "images") {
-            html += mediaGridHTML(normalized);
-        } else if (State.mode === "videos") {
-            html += videoGridHTML(normalized);
-        } else {
-            html += normalized.map(r => resultCardHTML(r, query)).join("");
-        }
-
-        html += relatedSearchesHTML(suggestions);
-        html += paginationHTML(page, normalized.length > 0, normalized.length > 0);
-
-        resultsContent.innerHTML = html;
-        wireResultActions();
-        wireMediaThumbs();
-    }
-
-    function sourceBasedPreviewHTML(query, results) {
-        const topSnippets = results.slice(0, 4).map(r => r.snippet).filter(Boolean);
-        const summary = topSnippets.length
-            ? topSnippets.join(" ").replace(/([.!?])\s+/g, "$1|").split("|").slice(0, 4).join(" ")
-            : "No extractable snippet content was available for this query.";
-        return '<div class="ai-answer-box">' +
-            '<span class="source-preview-label">' + ICONS.sparkle + "<span>Source-based preview</span></span>" +
-            "<h2>" + escapeHTML(query) + "</h2>" +
-            '<div class="ai-disclaimer">Generated locally from search snippets. This is not a live AI answer — connect an AI provider for full synthesis.</div>' +
-            '<p class="ai-answer-text">' + escapeHTML(summary) + "</p>" +
-            '<div class="ai-sources">' + results.slice(0, 4).map(r =>
-                '<div class="ai-source-card"><div class="src-title">' + escapeHTML(r.title) + '</div><div class="src-domain">' + escapeHTML(r.domain) + "</div></div>"
-            ).join("") +
-            "</div></div>";
     }
 
     function mediaGridHTML(results) {
         return '<div class="media-grid">' + results.map(r =>
-            '<button class="media-card" type="button" data-action="open" data-url="' + escapeAttr(r.url) + '" aria-label="Open ' + escapeAttr(r.title) + '">' +
+            '<button type="button" class="media-card" data-action="open" data-url="' + escapeAttr(r.url) + '" aria-label="' + escapeAttr(t("aria.openNamed", { title: r.title || r.domain })) + '">' +
             '<div class="media-thumb-wrap">' +
             '<span class="media-placeholder">' + ICONS.image + "</span>" +
-            (r.thumbnail ? '<img class="media-thumb-img" src="' + escapeAttr(r.thumbnail) + '" alt="" loading="lazy">' : "") +
+            (r.thumbnail ? '<img class="media-thumb-img" src="' + escapeAttr(r.thumbnail) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : "") +
             "</div>" +
-            '<div class="media-caption"><div class="m-title">' + escapeHTML(r.title) + '</div><div class="m-source">' + escapeHTML(r.domain) + "</div></div>" +
+            '<span class="media-caption"><span class="m-title">' + escapeHTML(r.title) + '</span><span class="m-source">' + escapeHTML(r.domain) + "</span></span>" +
             "</button>"
         ).join("") + "</div>";
     }
 
     function videoGridHTML(results) {
         return '<div class="video-grid">' + results.map(r =>
-            '<button class="video-card" type="button" data-action="open" data-url="' + escapeAttr(r.url) + '" aria-label="Open ' + escapeAttr(r.title) + '">' +
+            '<button type="button" class="video-card" data-action="open" data-url="' + escapeAttr(r.url) + '" aria-label="' + escapeAttr(t("aria.openNamed", { title: r.title || r.domain })) + '">' +
             '<div class="video-thumb-wrap">' +
-            (r.thumbnail ? '<img src="' + escapeAttr(r.thumbnail) + '" alt="" loading="lazy">' : "") +
+            (r.thumbnail ? '<img src="' + escapeAttr(r.thumbnail) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : "") +
             '<span class="video-play">' + ICONS.videos + "</span>" +
             "</div>" +
-            '<div class="video-info"><div class="v-title">' + escapeHTML(r.title) + '</div><div class="v-meta">' + escapeHTML(r.domain) + (r.publishedDate ? " · " + escapeHTML(r.publishedDate) : "") + "</div></div>" +
+            '<span class="video-info"><span class="v-title">' + escapeHTML(r.title) + '</span><span class="v-meta">' + escapeHTML(r.domain) + (r.publishedDate ? " · " + escapeHTML(r.publishedDate) : "") + "</span></span>" +
             "</button>"
         ).join("") + "</div>";
     }
@@ -1132,8 +1021,8 @@
         resultsContent.querySelectorAll('[data-action="bookmark"]').forEach(btn => {
             btn.addEventListener("click", () => {
                 const key = btn.dataset.key;
-                if (bookmarks.has(key)) { bookmarks.delete(key); btn.classList.remove("active"); toast("Bookmark removed"); }
-                else { bookmarks.add(key); btn.classList.add("active"); toast("Bookmarked"); }
+                if (bookmarks.has(key)) { bookmarks.delete(key); btn.classList.remove("active"); toast(t("result.bookmarkRemoved")); }
+                else { bookmarks.add(key); btn.classList.add("active"); toast(t("result.bookmarked")); }
                 Store.set("rs_bookmarks", Array.from(bookmarks));
             });
         });
@@ -1155,7 +1044,11 @@
         const prevBtn = $("pagePrevBtn");
         const nextBtn = $("pageNextBtn");
         if (prevBtn) prevBtn.addEventListener("click", () => {
-            if (State.currentPage > 1) { State.currentPage--; loadResults(State.lastQuery, State.currentPage); window.scrollTo({ top: 0, behavior: "auto" }); }
+            if (State.currentPage > 1) {
+                State.currentPage--;
+                loadResults(State.lastQuery, State.currentPage);
+                window.scrollTo({ top: 0, behavior: "auto" });
+            }
         });
         if (nextBtn) nextBtn.addEventListener("click", () => {
             State.currentPage++;
@@ -1169,61 +1062,104 @@
         if (errRetry) errRetry.addEventListener("click", () => loadResults(State.lastQuery, State.currentPage));
         if (errSettings) errSettings.addEventListener("click", () => openDrawer("settingsOverlay", "settingsDrawer", settingsBtn));
         if (errTechToggle) errTechToggle.addEventListener("click", () => {
-            const d = $("errTechDetail");
-            const show = d.classList.toggle("show");
-            errTechToggle.textContent = show ? "Hide technical detail" : "Show technical detail";
+            const show = $("errTechDetail").classList.toggle("show");
+            errTechToggle.textContent = t(show ? "error.hideDetail" : "error.showDetail");
         });
     }
 
-    const backHomeBtn = $("backHomeBtn");
-    if (backHomeBtn) backHomeBtn.addEventListener("click", () => {
+    // Renders a backend payload. Kept in State so a language change can redraw it without a new request.
+    function renderSuccess(payload, elapsedMs, query, page) {
+        const results = payload.results || [];
+        const render = () => {
+            let html = poweredByBadge() + metaStripHTML(payload.number_of_results, elapsedMs);
+            if (payload.fallback && FALLBACK_MODES.includes(State.mode)) html += noticeHTML(t("mode.fallbackNotice"));
+            if (!results.length) {
+                html += emptyStateHTML();
+            } else {
+                if (State.mode === "ai") html += aiSummaryHTML(query, results);
+                if (State.mode === "images") html += mediaGridHTML(results);
+                else if (State.mode === "videos") html += videoGridHTML(results);
+                else html += results.map(r => resultCardHTML(r, query)).join("");
+                html += relatedSearchesHTML(payload.suggestions || []);
+                html += paginationHTML(page);
+            }
+            resultsContent.innerHTML = html;
+            wireResultActions();
+            wireMediaThumbs();
+        };
+        State.lastRender = render;
+        render();
+    }
+
+    function renderFailure(code, technical) {
+        const render = () => {
+            resultsContent.innerHTML = errorScreenHTML(t(errorKey(code)), technical);
+            wireResultActions();
+        };
+        State.lastRender = render;
+        render();
+    }
+
+    async function renderLiveResults(query, page) {
+        const result = await searchWithBackend(query, State.filters, State.mode, page);
+        if (!result.ok) {
+            if (result.code === "cancelled") return;
+            renderFailure(result.code, result.technical);
+            return;
+        }
+        renderSuccess(result.data, result.elapsedMs, query, page);
+    }
+
+    $("backHomeBtn").addEventListener("click", showHome);
+    $("logoHome").addEventListener("click", e => { e.preventDefault(); showHome(); });
+    function showHome() {
         resultsView.classList.remove("active");
         homeView.classList.remove("home-hidden");
         window.scrollTo({ top: 0, behavior: State.reducedMotion ? "auto" : "smooth" });
-    });
-    const logoHome = $("logoHome");
-    if (logoHome) logoHome.addEventListener("click", e => {
+    }
+
+    /* ============ MODALS / FOOTER ============ */
+    $("footerShortcuts").addEventListener("click", e => { e.preventDefault(); openModal("shortcutsOverlay", e.currentTarget); });
+    $("shortcutsClose").addEventListener("click", () => closeModal("shortcutsOverlay"));
+    $("shortcutsOverlay").addEventListener("click", e => { if (e.target.id === "shortcutsOverlay") closeModal("shortcutsOverlay"); });
+
+    $("openPrivacyDialogBtn").addEventListener("click", () => openModal("privacyOverlay", $("openPrivacyDialogBtn")));
+    $("privacyClose").addEventListener("click", () => closeModal("privacyOverlay"));
+    $("privacyOverlay").addEventListener("click", e => { if (e.target.id === "privacyOverlay") closeModal("privacyOverlay"); });
+
+    $("footerHelp").addEventListener("click", e => {
         e.preventDefault();
-        resultsView.classList.remove("active");
-        homeView.classList.remove("home-hidden");
-        window.scrollTo({ top: 0, behavior: "auto" });
+        openDrawer("settingsOverlay", "settingsDrawer", e.currentTarget);
+        if (!setupAccordion.classList.contains("open")) toggleAccordion();
+        setTimeout(() => setupAccordion.scrollIntoView({ block: "center", behavior: "smooth" }), 300);
     });
 
     /* ============ KEYBOARD SHORTCUTS ============ */
-    const footerShortcuts = $("footerShortcuts");
-    if (footerShortcuts) footerShortcuts.addEventListener("click", e => { e.preventDefault(); openModal("shortcutsOverlay", footerShortcuts); });
-    const shortcutsClose = $("shortcutsClose");
-    if (shortcutsClose) shortcutsClose.addEventListener("click", () => closeModal("shortcutsOverlay"));
-    const shortcutsOverlay = $("shortcutsOverlay");
-    if (shortcutsOverlay) shortcutsOverlay.addEventListener("click", e => { if (e.target.id === "shortcutsOverlay") closeModal("shortcutsOverlay"); });
-    const footerPrivacy = $("footerPrivacy");
-    if (footerPrivacy) footerPrivacy.addEventListener("click", e => { e.preventDefault(); openModal("privacyOverlay", footerPrivacy); });
-    const footerTerms = $("footerTerms");
-    if (footerTerms) footerTerms.addEventListener("click", e => { e.preventDefault(); toast("Terms page coming soon"); });
-    const footerHelp = $("footerHelp");
-    if (footerHelp) footerHelp.addEventListener("click", e => { e.preventDefault(); toast("Help page coming soon"); });
-    const openPrivacyDialogBtn = $("openPrivacyDialogBtn");
-    if (openPrivacyDialogBtn) openPrivacyDialogBtn.addEventListener("click", () => openModal("privacyOverlay", openPrivacyDialogBtn));
-    const privacyClose = $("privacyClose");
-    if (privacyClose) privacyClose.addEventListener("click", () => closeModal("privacyOverlay"));
-    const privacyOverlay = $("privacyOverlay");
-    if (privacyOverlay) privacyOverlay.addEventListener("click", e => { if (e.target.id === "privacyOverlay") closeModal("privacyOverlay"); });
-
     document.addEventListener("keydown", e => {
         const mod = e.ctrlKey || e.metaKey;
-        if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); searchInput.focus(); }
-        else if (mod && e.key === "/") { e.preventDefault(); openModal("shortcutsOverlay", document.activeElement); }
-        else if (e.key === "Escape") {
-            ["shortcutsOverlay", "voiceOverlay", "imageModalOverlay", "fileModalOverlay", "cameraModalOverlay"].forEach(id => {
-                const ov = $(id);
-                if (ov && ov.classList.contains("open")) closeModal(id);
+        const typing = e.target && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
+        if (mod && e.key.toLowerCase() === "k") {
+            e.preventDefault();
+            searchInput.focus();
+        } else if (mod && e.key === "/") {
+            e.preventDefault();
+            openModal("shortcutsOverlay", document.activeElement);
+        } else if (!mod && !typing && e.key === "/") {
+            e.preventDefault();
+            searchInput.focus();
+        } else if (e.key === "Escape") {
+            if ($("voiceOverlay").classList.contains("open")) closeVoice();
+            ["shortcutsOverlay", "privacyOverlay"].forEach(id => {
+                if ($(id).classList.contains("open")) closeModal(id);
             });
-            if ($("settingsDrawer").classList.contains("open")) closeDrawer("settingsOverlay", "settingsDrawer");
+            if (settingsDrawerOpen()) closeDrawer("settingsOverlay", "settingsDrawer");
             if ($("historyDrawer").classList.contains("open")) closeDrawer("historyOverlay", "historyDrawer");
             if ($("mobileDrawer").classList.contains("open")) closeMobileDrawer();
-            if (navMoreMenu && !navMoreMenu.hidden) closeNavMore(true);
+            if (!navMoreMenu.hidden) closeNavMore(true);
         }
     });
+
+    function settingsDrawerOpen() { return $("settingsDrawer").classList.contains("open"); }
 
     /* ============ VOICE SEARCH ============ */
     const voiceBtn = $("voiceBtn");
@@ -1231,36 +1167,32 @@
     const voiceTranscript = $("voiceTranscript");
     const voiceVisual = $("voiceVisual");
     const voiceStartBtn = $("voiceStartBtn");
-    let recognition = null, listening = false, finalTranscript = "";
+    const voiceUseBtn = $("voiceUseBtn");
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null, listening = false, finalTranscript = "", voiceErrored = false;
 
-    if (voiceBtn) voiceBtn.addEventListener("click", () => {
-        resetVoiceModal();
-        openModal("voiceOverlay", voiceBtn);
-        if (!SpeechRec) {
-            voiceStatus.textContent = "Voice search is not supported in this browser. Please type your query.";
-            voiceStartBtn.disabled = true;
-        }
-    });
-    const voiceClose = $("voiceClose");
-    if (voiceClose) voiceClose.addEventListener("click", () => { stopListening(); closeModal("voiceOverlay"); });
-    const voiceOverlay = $("voiceOverlay");
-    if (voiceOverlay) voiceOverlay.addEventListener("click", e => { if (e.target.id === "voiceOverlay") { stopListening(); closeModal("voiceOverlay"); } });
-    const voiceCancelBtn = $("voiceCancelBtn");
-    if (voiceCancelBtn) voiceCancelBtn.addEventListener("click", () => { stopListening(); closeModal("voiceOverlay"); });
+    function voiceLang() { return window.RaiaI18n.lang === "id" ? "id-ID" : "en-US"; }
 
     function resetVoiceModal() {
+        stopListening();
         finalTranscript = "";
-        if (voiceTranscript) voiceTranscript.textContent = "Your recognized speech will appear here…";
-        if (voiceStatus) voiceStatus.textContent = "Tap start and allow microphone access.";
-        if (voiceVisual) voiceVisual.classList.remove("listening");
-        if (voiceStartBtn) {
-            voiceStartBtn.textContent = "Start listening";
-            voiceStartBtn.disabled = !SpeechRec;
-            voiceStartBtn.onclick = startListening;
-        }
-        const useBtn = document.getElementById("voiceUseBtn");
-        if (useBtn) useBtn.style.display = "none";
+        voiceErrored = false;
+        voiceTranscript.textContent = t("voice.placeholder");
+        voiceStatus.textContent = SpeechRec ? t("voice.idle") : t("voice.unsupported");
+        voiceVisual.classList.remove("listening");
+        voiceUseBtn.hidden = true;
+        voiceStartBtn.textContent = t("voice.start");
+        voiceStartBtn.disabled = !SpeechRec;
+    }
+
+    function openVoice() {
+        resetVoiceModal();
+        openModal("voiceOverlay", voiceBtn);
+    }
+
+    function closeVoice() {
+        stopListening();
+        closeModal("voiceOverlay");
     }
 
     function startListening() {
@@ -1268,331 +1200,108 @@
         recognition = new SpeechRec();
         recognition.continuous = true;
         recognition.interimResults = true;
-        recognition.lang = "en-US";
+        recognition.lang = voiceLang();
+        voiceErrored = false;
+
         recognition.onstart = () => {
             listening = true;
-            if (voiceVisual) voiceVisual.classList.add("listening");
-            if (voiceStatus) voiceStatus.textContent = "Listening…";
-            if (voiceStartBtn) {
-                voiceStartBtn.textContent = "Stop listening";
-                voiceStartBtn.onclick = stopListening;
-            }
+            voiceVisual.classList.add("listening");
+            voiceStatus.textContent = t("voice.listening");
+            voiceStartBtn.textContent = t("voice.stop");
         };
-        recognition.onresult = (event) => {
+        recognition.onresult = event => {
             let interim = "";
             for (let i = event.resultIndex; i < event.results.length; i++) {
                 if (event.results[i].isFinal) finalTranscript += event.results[i][0].transcript;
                 else interim += event.results[i][0].transcript;
             }
-            if (voiceTranscript) voiceTranscript.textContent = (finalTranscript + interim) || "Your recognized speech will appear here…";
+            voiceTranscript.textContent = (finalTranscript + interim).trim() || t("voice.placeholder");
+            voiceUseBtn.hidden = !finalTranscript.trim();
         };
-        recognition.onerror = (event) => {
-            if (event.error === "not-allowed" || event.error === "permission-denied") {
-                if (voiceStatus) voiceStatus.textContent = "Microphone permission denied. Enable it in your browser settings.";
-            } else {
-                if (voiceStatus) voiceStatus.textContent = "We couldn't process that. Try again or type your query.";
-            }
-            stopListening();
+        recognition.onerror = event => {
+            voiceErrored = true;
+            const denied = event.error === "not-allowed" || event.error === "permission-denied";
+            voiceStatus.textContent = t(denied ? "voice.denied" : "voice.error");
         };
         recognition.onend = () => {
-            if (listening) {
-                listening = false;
-                if (voiceVisual) voiceVisual.classList.remove("listening");
-                if (voiceStatus) voiceStatus.textContent = "Stopped listening.";
-                if (voiceStartBtn) {
-                    voiceStartBtn.textContent = "Start listening";
-                    voiceStartBtn.onclick = startListening;
-                }
-            }
+            listening = false;
+            voiceVisual.classList.remove("listening");
+            voiceStartBtn.textContent = t("voice.start");
+            if (!voiceErrored) voiceStatus.textContent = t("voice.stopped");
         };
-        try { recognition.start(); } catch (e) { if (voiceStatus) voiceStatus.textContent = "Could not start voice recognition."; }
+        try {
+            recognition.start();
+        } catch (e) {
+            voiceStatus.textContent = t("voice.startFail");
+        }
     }
 
     function stopListening() {
-        if (recognition && listening) { try { recognition.stop(); } catch (e) {} }
+        if (recognition && listening) { try { recognition.stop(); } catch (e) { /* already stopped */ } }
         listening = false;
-        if (voiceVisual) voiceVisual.classList.remove("listening");
+        voiceVisual.classList.remove("listening");
+        voiceStartBtn.textContent = t("voice.start");
     }
 
-    (function addVoiceUseBtn() {
-        const row = document.querySelector("#voiceModalBody .modal-btn-row");
-        if (!row) return;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.id = "voiceUseBtn";
-        btn.className = "btn btn-primary";
-        btn.textContent = "Use this query";
-        btn.style.display = "none";
-        btn.addEventListener("click", () => {
-            const text = finalTranscript.trim();
-            if (text) { stopListening(); closeModal("voiceOverlay"); runSearch(text); }
-        });
-        row.appendChild(btn);
-        if (voiceTranscript) {
-            const obs = new MutationObserver(() => {
-                btn.style.display = finalTranscript.trim() ? "block" : "none";
-            });
-            obs.observe(voiceTranscript, { childList: true, characterData: true, subtree: true });
-        }
-    })();
-
-    /* ============ IMAGE SEARCH ============ */
-    const imageSearchBtn = $("imageSearchBtn");
-    const imageDropzone = $("imageDropzone");
-    const imageFileInput = $("imageFileInput");
-    const imagePreviewArea = $("imagePreviewArea");
-    const imageSearchSubmitBtn = $("imageSearchSubmitBtn");
-    const MAX_IMAGE_MB = 10;
-
-    if (imageSearchBtn) imageSearchBtn.addEventListener("click", () => { resetImageModal(); openModal("imageModalOverlay", imageSearchBtn); });
-    const imageModalClose = $("imageModalClose");
-    if (imageModalClose) imageModalClose.addEventListener("click", () => closeModal("imageModalOverlay"));
-    const imageCancelBtn = $("imageCancelBtn");
-    if (imageCancelBtn) imageCancelBtn.addEventListener("click", () => closeModal("imageModalOverlay"));
-    const imageModalOverlay = $("imageModalOverlay");
-    if (imageModalOverlay) imageModalOverlay.addEventListener("click", e => { if (e.target.id === "imageModalOverlay") closeModal("imageModalOverlay"); });
-
-    function resetImageModal() {
-        State.imageFile = null;
-        if (imagePreviewArea) imagePreviewArea.innerHTML = "";
-        const pf = $("imagePromptField");
-        if (pf) pf.value = "";
-        if (imageSearchSubmitBtn) imageSearchSubmitBtn.disabled = true;
-        if (imageDropzone) imageDropzone.style.display = "block";
-    }
-
-    if (imageDropzone && imageFileInput) {
-        imageDropzone.addEventListener("click", () => imageFileInput.click());
-        imageDropzone.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); imageFileInput.click(); } });
-        ["dragenter", "dragover"].forEach(ev => imageDropzone.addEventListener(ev, e => { e.preventDefault(); imageDropzone.classList.add("drag-over"); }));
-        ["dragleave", "drop"].forEach(ev => imageDropzone.addEventListener(ev, e => { e.preventDefault(); imageDropzone.classList.remove("drag-over"); }));
-        imageDropzone.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) handleImageFile(f); });
-        imageFileInput.addEventListener("change", e => { const f = e.target.files[0]; if (f) handleImageFile(f); });
-    }
-
-    function handleImageFile(file) {
-        const valid = ["image/png", "image/jpeg", "image/webp"];
-        if (!valid.includes(file.type)) {
-            if (imagePreviewArea) imagePreviewArea.innerHTML = '<div class="err-msg">' + ICONS.warn + "<span>Please choose PNG, JPEG, or WebP.</span></div>";
-            return;
-        }
-        if (file.size > MAX_IMAGE_MB * 1048576) {
-            if (imagePreviewArea) imagePreviewArea.innerHTML = '<div class="err-msg">' + ICONS.warn + "<span>File exceeds " + MAX_IMAGE_MB + " MB.</span></div>";
-            return;
-        }
-        State.imageFile = file;
-        const url = URL.createObjectURL(file);
-        if (imagePreviewArea) imagePreviewArea.innerHTML = '<div class="preview-card">' +
-            '<img class="preview-thumb" src="' + url + '" alt="">' +
-            '<div class="preview-meta"><div class="preview-name">' + escapeHTML(file.name) + '</div><div class="preview-size">' + formatBytes(file.size) + "</div></div>" +
-            '<button class="icon-btn" id="removeImageBtn" aria-label="Remove">' + ICONS.close + "</button></div>";
-        if (imageDropzone) imageDropzone.style.display = "none";
-        if (imageSearchSubmitBtn) imageSearchSubmitBtn.disabled = false;
-        const removeBtn = $("removeImageBtn");
-        if (removeBtn) removeBtn.addEventListener("click", resetImageModal);
-    }
-
-    if (imageSearchSubmitBtn) imageSearchSubmitBtn.addEventListener("click", () => {
-        if (!State.imageFile) return;
-        closeModal("imageModalOverlay");
-        const pf = $("imagePromptField");
-        const prompt = pf ? pf.value.trim() : "";
-        setMode("images");
-        runSearch(prompt || State.imageFile.name.replace(/\.[^.]+$/, ""));
+    voiceBtn.addEventListener("click", openVoice);
+    $("voiceClose").addEventListener("click", closeVoice);
+    $("voiceCancelBtn").addEventListener("click", closeVoice);
+    $("voiceOverlay").addEventListener("click", e => { if (e.target.id === "voiceOverlay") closeVoice(); });
+    voiceStartBtn.addEventListener("click", () => { if (listening) stopListening(); else startListening(); });
+    voiceUseBtn.addEventListener("click", () => {
+        const text = finalTranscript.trim();
+        if (!text) return;
+        stopListening();
+        closeModal("voiceOverlay");
+        runSearch(text);
     });
-
-    /* ============ FILE UPLOAD ============ */
-    const fileUploadBtn = $("fileUploadBtn");
-    const fileDropzone = $("fileDropzone");
-    const genericFileInput = $("genericFileInput");
-    const filePreviewArea = $("filePreviewArea");
-    const fileSearchSubmitBtn = $("fileSearchSubmitBtn");
-    const MAX_FILE_MB = 20;
-    const ALLOWED_EXT = ["pdf", "docx", "txt", "csv", "md", "png", "jpg", "jpeg", "webp", "gif"];
-
-    if (fileUploadBtn) fileUploadBtn.addEventListener("click", () => { resetFileModal(); openModal("fileModalOverlay", fileUploadBtn); });
-    const fileModalClose = $("fileModalClose");
-    if (fileModalClose) fileModalClose.addEventListener("click", () => closeModal("fileModalOverlay"));
-    const fileCancelBtn = $("fileCancelBtn");
-    if (fileCancelBtn) fileCancelBtn.addEventListener("click", () => closeModal("fileModalOverlay"));
-    const fileModalOverlay = $("fileModalOverlay");
-    if (fileModalOverlay) fileModalOverlay.addEventListener("click", e => { if (e.target.id === "fileModalOverlay") closeModal("fileModalOverlay"); });
-
-    function resetFileModal() {
-        State.genericFile = null;
-        if (filePreviewArea) filePreviewArea.innerHTML = "";
-        if (fileSearchSubmitBtn) fileSearchSubmitBtn.disabled = true;
-        if (fileDropzone) fileDropzone.style.display = "block";
-    }
-
-    if (fileDropzone && genericFileInput) {
-        fileDropzone.addEventListener("click", () => genericFileInput.click());
-        fileDropzone.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); genericFileInput.click(); } });
-        ["dragenter", "dragover"].forEach(ev => fileDropzone.addEventListener(ev, e => { e.preventDefault(); fileDropzone.classList.add("drag-over"); }));
-        ["dragleave", "drop"].forEach(ev => fileDropzone.addEventListener(ev, e => { e.preventDefault(); fileDropzone.classList.remove("drag-over"); }));
-        fileDropzone.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) handleGenericFile(f); });
-        genericFileInput.addEventListener("change", e => { const f = e.target.files[0]; if (f) handleGenericFile(f); });
-    }
-
-    function handleGenericFile(file) {
-        const ext = file.name.split(".").pop().toLowerCase();
-        if (!ALLOWED_EXT.includes(ext)) {
-            if (filePreviewArea) filePreviewArea.innerHTML = '<div class="err-msg">' + ICONS.warn + "<span>Unsupported file type.</span></div>";
-            return;
-        }
-        if (file.size > MAX_FILE_MB * 1048576) {
-            if (filePreviewArea) filePreviewArea.innerHTML = '<div class="err-msg">' + ICONS.warn + "<span>File exceeds " + MAX_FILE_MB + " MB.</span></div>";
-            return;
-        }
-        State.genericFile = file;
-        if (filePreviewArea) filePreviewArea.innerHTML = '<div class="preview-card">' +
-            '<div class="preview-file-icon">' + ICONS.doc + "</div>" +
-            '<div class="preview-meta"><div class="preview-name">' + escapeHTML(file.name) + '</div><div class="preview-size">' + formatBytes(file.size) + " · " + ext.toUpperCase() + "</div></div>" +
-            '<button class="icon-btn" id="removeFileBtn" aria-label="Remove">' + ICONS.close + "</button></div>" +
-            '<div class="progress-track"><div class="progress-fill" id="fileProgressFill" style="width:0%"></div></div>';
-        if (fileDropzone) fileDropzone.style.display = "none";
-        const removeBtn = $("removeFileBtn");
-        if (removeBtn) removeBtn.addEventListener("click", resetFileModal);
-        animateProgress();
-    }
-
-    function animateProgress() {
-        let p = 0;
-        const fill = $("fileProgressFill");
-        const iv = setInterval(() => {
-            p += Math.random() * 22;
-            if (p >= 100) { p = 100; clearInterval(iv); if (fileSearchSubmitBtn) fileSearchSubmitBtn.disabled = false; }
-            if (fill) fill.style.width = p + "%";
-        }, 140);
-    }
-
-    if (fileSearchSubmitBtn) fileSearchSubmitBtn.addEventListener("click", () => {
-        if (!State.genericFile) return;
-        const name = State.genericFile.name.replace(/\.[^.]+$/, "");
-        const ext = State.genericFile.name.split(".").pop().toLowerCase();
-        closeModal("fileModalOverlay");
-        setMode("files");
-        runSearch(name + " filetype:" + ext);
-    });
-
-    /* ============ CAMERA ============ */
-    const cameraSearchBtn = $("cameraSearchBtn");
-    const cameraContent = $("cameraContent");
-    let cameraStream = null;
-
-    if (cameraSearchBtn) cameraSearchBtn.addEventListener("click", () => { renderCameraPrompt(); openModal("cameraModalOverlay", cameraSearchBtn); });
-    const cameraModalClose = $("cameraModalClose");
-    if (cameraModalClose) cameraModalClose.addEventListener("click", closeCameraModal);
-    const cameraModalOverlay = $("cameraModalOverlay");
-    if (cameraModalOverlay) cameraModalOverlay.addEventListener("click", e => { if (e.target.id === "cameraModalOverlay") closeCameraModal(); });
-
-    function closeCameraModal() { stopCamera(); closeModal("cameraModalOverlay"); }
-
-    function renderCameraPrompt() {
-        if (!cameraContent) return;
-        cameraContent.innerHTML =
-            '<p style="font-size:14px;color:var(--text-soft);margin:0 0 16px;">Allow camera access to capture a photo and search with it.</p>' +
-            '<div class="modal-btn-row"><button class="btn btn-ghost" id="camUploadFallback" type="button">Upload image instead</button><button class="btn btn-primary" id="camRequestBtn" type="button">Enable camera</button></div>';
-        $("camRequestBtn").addEventListener("click", requestCamera);
-        $("camUploadFallback").addEventListener("click", () => { closeCameraModal(); if (imageSearchBtn) imageSearchBtn.click(); });
-    }
-
-    async function requestCamera() {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            cameraContent.innerHTML =
-                '<div class="err-msg" style="margin-bottom:14px;">' + ICONS.warn + "<span>Camera unavailable. Try uploading an image.</span></div>" +
-                '<div class="modal-btn-row"><button class="btn btn-primary" id="camUploadFallback2" type="button">Upload image instead</button></div>';
-            $("camUploadFallback2").addEventListener("click", () => { closeCameraModal(); if (imageSearchBtn) imageSearchBtn.click(); });
-            return;
-        }
-        try {
-            cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-            cameraContent.innerHTML =
-                '<video id="cameraPreview" autoplay playsinline style="width:100%;border-radius:12px;background:#000;max-height:320px;object-fit:cover;"></video>' +
-                '<canvas id="cameraCanvas" style="display:none;"></canvas>' +
-                '<div class="modal-btn-row" style="margin-top:14px;"><button class="btn btn-ghost" id="camCancel" type="button">Cancel</button><button class="btn btn-primary" id="camCapture" type="button">Capture</button></div>';
-            $("cameraPreview").srcObject = cameraStream;
-            $("camCancel").addEventListener("click", closeCameraModal);
-            $("camCapture").addEventListener("click", capturePhoto);
-        } catch (err) {
-            cameraContent.innerHTML =
-                '<div class="err-msg" style="margin-bottom:14px;">' + ICONS.warn + "<span>Camera access unavailable. Try uploading an image.</span></div>" +
-                '<div class="modal-btn-row"><button class="btn btn-primary" id="camUploadFallback3" type="button">Upload image instead</button></div>';
-            $("camUploadFallback3").addEventListener("click", () => { closeCameraModal(); if (imageSearchBtn) imageSearchBtn.click(); });
-        }
-    }
-
-    function capturePhoto() {
-        const video = $("cameraPreview");
-        const canvas = $("cameraCanvas");
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        canvas.getContext("2d").drawImage(video, 0, 0);
-        const dataUrl = canvas.toDataURL("image/png");
-        stopCamera();
-        cameraContent.innerHTML =
-            '<img src="' + dataUrl + '" style="width:100%;border-radius:12px;max-height:320px;object-fit:cover;" alt="Captured photo">' +
-            '<div class="modal-btn-row" style="margin-top:14px;"><button class="btn btn-ghost" id="camRetake" type="button">Retake</button><button class="btn btn-primary" id="camSearchThis" type="button">Search this photo</button></div>';
-        $("camRetake").addEventListener("click", requestCamera);
-        $("camSearchThis").addEventListener("click", () => {
-            closeCameraModal();
-            setMode("images");
-            runSearch("photo capture");
-        });
-    }
-
-    function stopCamera() {
-        if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
-    }
 
     /* ============ FLOATING DONATE ============ */
     const donateFloat = $("donateFloat");
-    const donateFloatClose = $("donateFloatClose");
     const DONATE_DISMISSED_KEY = "rs_donate_dismissed";
-
-    if (donateFloat) {
-        if (Store.get(DONATE_DISMISSED_KEY, false)) {
-            donateFloat.classList.add("hidden");
-        } else {
-            setTimeout(() => {
-                donateFloat.classList.remove("hidden");
-            }, 2500);
-        }
+    if (Store.get(DONATE_DISMISSED_KEY, false)) {
+        donateFloat.classList.add("hidden");
+    } else {
+        setTimeout(() => donateFloat.classList.remove("hidden"), 2500);
     }
-
-    if (donateFloatClose) donateFloatClose.addEventListener("click", e => {
+    $("donateFloatClose").addEventListener("click", e => {
         e.preventDefault();
         e.stopPropagation();
         donateFloat.classList.add("hidden");
         Store.set(DONATE_DISMISSED_KEY, true);
     });
 
-    /* ============ LANGUAGE / REGION ============ */
-    const languageSelect = $("languageSelect");
-    if (languageSelect) {
-        languageSelect.value = Store.get("rs_language", "English");
-        languageSelect.addEventListener("change", e => Store.set("rs_language", e.target.value));
+    /* ============ LANGUAGE CHANGE ============ */
+    // i18n.js updates [data-i18n] text. This redraws the parts built in JavaScript.
+    function refreshStrings() {
+        renderModes();
+        updateModeText();
+        renderIdeas();
+        renderFeatures();
+        renderHistory();
+        refreshBackendUI();
+        setStatusPill(pillState.cls, pillState.key, pillState.vars);
+        if (resultsView.classList.contains("active")) {
+            $("resultsModeTag").textContent = t("mode." + State.mode);
+            renderResultsFilterChips();
+            if (State.lastRender) State.lastRender();
+        }
+        if ($("voiceOverlay").classList.contains("open")) resetVoiceModal();
+        if (autocomplete.classList.contains("open")) renderAutocomplete(searchInput.value);
     }
-    const regionSelect = $("regionSelect");
-    if (regionSelect) {
-        regionSelect.value = Store.get("rs_region", "Automatic");
-        regionSelect.addEventListener("change", e => Store.set("rs_region", e.target.value));
-    }
+    document.addEventListener("raia:langchange", refreshStrings);
 
     /* ============ INIT ============ */
+    renderModes();
+    updateModeText();
+    renderIdeas();
+    renderFeatures();
+    setMode(State.mode);
     autoResize();
     updateSubmitState();
+    setFilterBadge(0);
     renderHistory();
-    applyTheme();
+    setStatusPill("", "status.untested");
 
-    // Auto-test backend connection on first load
-    if (State.apiStatus === "untested") {
-        checkBackendConnection(State.apiBaseUrl).then(r => {
-            State.apiStatus = r.status;
-            const label = STATUS_LABELS[r.status] || STATUS_LABELS.network;
-            setStatusPill(label.cls, r.message || label.text);
-        });
-    }
-
-    console.log("%cRaiaSpace v0.1.4", "color:#3b82f6;font-weight:800;font-size:14px", "— backend-proxied SearXNG");
+    console.log("%cRaiaSpace v0.1.6", "color:#3b82f6;font-weight:800;font-size:14px", "backend-proxied SearXNG");
 })();

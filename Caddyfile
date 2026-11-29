@@ -2,11 +2,11 @@
     tls {$LETSENCRYPT_EMAIL}
     encode gzip
 
-    # Security headers
     header {
         X-Content-Type-Options nosniff
         X-Frame-Options DENY
         Referrer-Policy strict-origin-when-cross-origin
+        Permissions-Policy "microphone=(self), camera=(self)"
         -Server
     }
 
@@ -15,9 +15,8 @@
         reverse_proxy backend:3000
     }
 
-    # Everything else is the static frontend
+    # Everything else is the static frontend served by nginx
     handle {
-        root * /usr/share/nginx/html
-        file_server
+        reverse_proxy frontend:80
     }
 }
